@@ -31,7 +31,7 @@ stop = threading.Event()
 def pending(db, limit: int = 0) -> list:
     """(id, description) pairs whose description has no gist yet."""
     rows = db.execute("""SELECT id, data FROM descr
-        WHERE json_type(data, '$.gist') IS NULL ORDER BY id""").fetchall()
+        WHERE data IS NOT NULL AND json_type(data, '$.gist') IS NULL ORDER BY id""").fetchall()
     return rows[:limit] if limit else rows
 
 
@@ -54,7 +54,7 @@ def parse_json_object(content: str) -> dict:
 
 def enrich_one(descr: dict) -> tuple:
     """Return ({gist, subjects}, cost) for one stored description."""
-    payload = {"model": MODEL, "max_tokens": 400, "response_format": {"type": "json_object"},
+    payload = {"model": MODEL, "max_tokens": 1200, "response_format": {"type": "json_object"},
                "messages": [{"role": "system", "content": PROMPT.replace("{about}", config.CHANNEL_ABOUT)
                              .replace("{language}", config.DESCRIBE_LANGUAGE)},
                             {"role": "user", "content": source_text(descr)}]}
