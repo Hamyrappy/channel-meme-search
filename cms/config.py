@@ -51,7 +51,8 @@ CHANNEL_ABOUT = setting("CHANNEL_ABOUT", "a Telegram channel of saved memes")
 # Language the describer writes descriptions and tags in (users search in it).
 DESCRIBE_LANGUAGE = setting("DESCRIBE_LANGUAGE", "Russian")
 
-DESCRIBE_MODEL = setting("DESCRIBE_MODEL", "anthropic/claude-sonnet-5")
+# Chosen 2026-12-08 on 15 memes: Sonnet-level descriptions at about 1/12 of the price.
+DESCRIBE_MODEL = setting("DESCRIBE_MODEL", "anthropic/claude-haiku-5.5")
 EMBED_MODEL = setting("EMBED_MODEL", "qwen/qwen3-embedding-8b")
 # Empty disables image vectors: no search by picture and no description check.
 VISUAL_MODEL = setting("VISUAL_MODEL", "voyageai/voyage-multimodal-3.5")
