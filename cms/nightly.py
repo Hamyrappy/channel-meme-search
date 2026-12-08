@@ -10,8 +10,8 @@ too, because describe picks up every post without a description.
 
 Queued files are deleted only after the index was rebuilt, so a failed night is
 simply retried by the next one. Run it from the instance directory (CMS_HOME) with
-any scheduler: ``python -m cms.nightly`` from cron, a systemd timer or a loop in the
-docker compose service.
+any scheduler: ``python -m cms.nightly`` from cron, a systemd timer, or the docker
+compose ``nightly`` service, which runs ``cms.schedule``.
 """
 import json
 import os

@@ -36,7 +36,7 @@ def _list(name: str, default: str) -> list:
     return [item.strip() for item in setting(name, default).split(",") if item.strip()]
 
 
-DB = ROOT / setting("DB", "index/channel.db")
+DB = ROOT / (setting("DB") or "index/channel.db")
 STATE_DIR = ROOT / "state"
 WORK = ROOT / "work"
 INDEX_DIR = DB.parent
@@ -52,7 +52,7 @@ CHANNEL_ABOUT = setting("CHANNEL_ABOUT", "a Telegram channel of saved memes")
 DESCRIBE_LANGUAGE = setting("DESCRIBE_LANGUAGE", "Russian")
 
 # Chosen 2026-12-08 on 15 memes: Sonnet-level descriptions at about 1/12 of the price.
-DESCRIBE_MODEL = setting("DESCRIBE_MODEL", "anthropic/claude-haiku-5.5")
+DESCRIBE_MODEL = setting("DESCRIBE_MODEL") or "anthropic/claude-haiku-5.5"
 EMBED_MODEL = setting("EMBED_MODEL", "qwen/qwen3-embedding-8b")
 # Empty disables image vectors: no search by picture and no description check.
 VISUAL_MODEL = setting("VISUAL_MODEL", "voyageai/voyage-multimodal-3.5")

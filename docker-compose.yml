@@ -1,0 +1,39 @@
+# Two long-running services share the instance directory ./data (mounted at /data)
+# and the settings in ./.env.
+#
+#   docker compose up -d --build          start the bot and the nightly scheduler
+#   docker compose logs -f bot            watch the bot
+#   docker compose run --rm bot python -m cms <command>
+#                                         one-shot setup commands (ingest, estimate,
+#                                         describe, verify, transcribe, build, search)
+#   docker compose run --rm bot python -m cms.fileids
+#                                         learn file_ids for inline mode (once)
+
+x-cms: &cms
+  build:
+    context: .
+    args:
+      APP_UID: ${APP_UID:-1000}
+      APP_GID: ${APP_GID:-1000}
+  image: channel-meme-search
+  env_file: .env
+  environment:
+    CMS_HOME: /data
+  volumes:
+    - ./data:/data
+  # Lets CMS_STT_URL reach a speech-to-text service on the host:
+  # http://host.docker.internal:8765/transcribe
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  init: true
+  restart: unless-stopped
+
+services:
+  bot:
+    <<: *cms
+    command: ["python", "-m", "cms.bot"]
+
+  nightly:
+    <<: *cms
+    # Runs "python -m cms nightly" every day at CMS_NIGHTLY_AT (default 03:10) in TZ.
+    command: ["python", "-m", "cms.schedule"]

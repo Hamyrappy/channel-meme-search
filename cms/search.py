@@ -41,11 +41,11 @@ IMG_IDS = config.INDEX_DIR / "img_vectors.ids.json"
 # Seconds a live query waits for the embedding providers. The text embedding model
 # answers in about 1.5 s typically but past 2.5 s for roughly a third of queries
 # (measured 2026-12-08), so a tight deadline silently dropped the semantic ranker.
-QUERY_TIMEOUT = float(config.setting("QUERY_TIMEOUT", "5"))
+QUERY_TIMEOUT = float(config.setting("QUERY_TIMEOUT") or "5")
 # A second identical request is sent when the first has not answered by then;
 # whichever returns first wins. Query embeddings cost a millionth of a dollar.
-QUERY_HEDGE_AFTER = float(config.setting("QUERY_HEDGE_AFTER", "1.5"))
-QUERY_CACHE_SIZE = int(config.setting("QUERY_CACHE_SIZE", "5000"))
+QUERY_HEDGE_AFTER = float(config.setting("QUERY_HEDGE_AFTER") or "1.5")
+QUERY_CACHE_SIZE = int(config.setting("QUERY_CACHE_SIZE") or "5000")
 QUERY_PREFIX = ("Instruct: Given a search query, retrieve saved Telegram posts (pictures, texts, "
                 "voice notes) that match it\nQuery: ")
 RRF_K = 60

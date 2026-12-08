@@ -1,0 +1,7 @@
+.git
+.env
+data/
+instances/
+tests/
+**/__pycache__
+*.pyc
