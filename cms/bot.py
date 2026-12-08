@@ -368,7 +368,7 @@ def fetch_photo(msg: dict) -> bytes:
 
 def photo_query(st: dict, msg: dict, chat_id: int, user_id: int):
     """Find pictures similar to a sent photo and show them as a result collection."""
-    if search_ui.IX is None:
+    if search_ui.ensure() is None:
         send(chat_id, t("photo_search_unavailable"))
         return
     try:

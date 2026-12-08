@@ -131,13 +131,13 @@ Check the log. `Channel bound: <title> -100…` means the bot now knows its chan
 
 ```sh
 docker compose run --rm bot python -m cms describe --limit 10 --sample
-docker compose run --rm bot python -c "from cms import config; import json, sqlite3; db = sqlite3.connect(config.DB); [print(i, '|', d['ru'], '|', d['text'][:80], '|', ', '.join(d['tags'][:8])) for i, d in ((i, json.loads(x)) for i, x in db.execute('SELECT id, data FROM descr ORDER BY id'))]"
+docker compose run --rm bot python -m cms show --limit 10
 ```
 
 Each line is: post number | description | text on the picture | tags. The field is called `ru` for historical reasons; it holds text in `CMS_DESCRIBE_LANGUAGE`. Show the human a few lines with links to the posts: `https://t.me/c/<channel id without -100>/<post number>` (the channel id is in `data/state/state.json`). If they want another language or model, change `.env`, delete the sample descriptions (do this only now, before the full run) and repeat this step:
 
 ```sh
-docker compose run --rm bot python -c "from cms import config; import sqlite3; db = sqlite3.connect(config.DB); print(db.execute('DELETE FROM descr').rowcount, 'descriptions deleted'); db.commit()"
+docker compose run --rm bot python -m cms forget --yes
 ```
 
 ### 10. Describe everything

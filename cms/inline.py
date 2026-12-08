@@ -115,7 +115,7 @@ def refuse(bot, base: dict):
 def answer(bot, st: dict, iq: dict):
     user_id = (iq.get("from") or {}).get("id")
     base = {"inline_query_id": iq["id"], "is_personal": True}
-    if search_ui.IX is None or not bot.is_member(st, user_id):
+    if search_ui.ensure() is None or not bot.is_member(st, user_id):
         refuse(bot, base)
         return
     group, text = parse(iq.get("query") or "")

@@ -33,6 +33,14 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("estimate", help="estimate the describing cost of an export")
     p.add_argument("export_dir")
     sub.add_parser("nightly", help="fetch new channel posts and process them")
+    p = sub.add_parser("show", help="print stored descriptions for a human to review")
+    p.add_argument("--limit", type=int, default=15)
+    p = sub.add_parser("forget", help="delete stored descriptions so they are made again")
+    p.add_argument("--ids", type=parse_ids, default=None, help="comma-separated post ids; default: all")
+    p.add_argument("--yes", action="store_true", help="required when deleting every description")
+    sub.add_parser("bot", help="run the Telegram bot")
+    p = sub.add_parser("fileids", help="collect Telegram file ids for inline mode (once)")
+    p.add_argument("rest", nargs=argparse.REMAINDER)
     return ap
 
 
@@ -44,6 +52,36 @@ def search(query: str, group: str) -> int:
     print(f"{time.time() - started:.2f} s, {len(results)} results")
     for pid, grp in results[:12]:
         print(pid, grp, index.brief(pid)[:140])
+    return 0
+
+
+def show(limit: int) -> int:
+    import json
+    import sqlite3
+    from cms import config
+    db = sqlite3.connect(f"file:{config.DB}?mode=ro", uri=True)
+    for pid, data in db.execute("SELECT id, data FROM descr ORDER BY id LIMIT ?", (limit,)):
+        d = json.loads(data)
+        print(f"#{pid} [{d.get('content_role', '?')}] {d.get('ru', '')}")
+        if d.get("text"):
+            print("   text:", d["text"][:160])
+        print("   tags:", ", ".join(d.get("tags", [])[:10]))
+    return 0
+
+
+def forget(ids, yes: bool) -> int:
+    import sqlite3
+    from cms import config
+    if ids is None and not yes:
+        print("refusing to delete every description without --yes", file=sys.stderr)
+        return 2
+    db = sqlite3.connect(config.DB)
+    with db:
+        if ids is None:
+            n = db.execute("DELETE FROM descr").rowcount
+        else:
+            n = db.execute(f"DELETE FROM descr WHERE id IN ({','.join('?' * len(ids))})", ids).rowcount
+    print(f"{n} descriptions deleted")
     return 0
 
 
@@ -69,6 +107,16 @@ def run(args) -> int:
     if command == "estimate":
         from cms import estimate
         return estimate.run(args.export_dir)
+    if command == "show":
+        return show(args.limit)
+    if command == "forget":
+        return forget(args.ids, args.yes)
+    if command == "bot":
+        from cms import bot
+        return bot.main() or 0
+    if command == "fileids":
+        from cms import fileids
+        return fileids.main(args.rest) or 0
     if command == "nightly":
         from cms import nightly
         return nightly.main() or 0

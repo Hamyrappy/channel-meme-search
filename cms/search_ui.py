@@ -71,6 +71,8 @@ def group_ids(group: str) -> list:
 def load(log, factory=None):
     """Load the search index once; on failure the bot runs without search."""
     global IX
+    _loader.update(log=log, factory=factory)
+    _last_attempt[0] = time.time()
     try:
         started = time.time()
         if factory is None:
@@ -80,6 +82,19 @@ def load(log, factory=None):
     except Exception as error:
         IX = None
         log("search unavailable:", repr(error))
+    return IX
+
+
+RETRY_EVERY = 60        # seconds between attempts to load a missing index
+_last_attempt = [0.0]
+_loader = {"log": print, "factory": None}
+
+
+def ensure():
+    """The index, loading it again when it was missing (e.g. the bot started before build)."""
+    if IX is None and time.time() - _last_attempt[0] >= RETRY_EVERY:
+        _last_attempt[0] = time.time()
+        load(_loader["log"], _loader["factory"])
     return IX
 
 
@@ -109,7 +124,7 @@ def list_keyboard(start: int, count: int, total: int, sid: str) -> str:
 
 def run(bot, st, chat_id: int, query: str, group: str):
     """Send the first result page of ``query`` in ``group``, with navigation."""
-    if IX is None:
+    if ensure() is None:
         bot.send(chat_id, t("search_unavailable"), keyboard=True)
         return
     ids, counts = collect_hits(IX.search(query), set(st["gone"]), group)
@@ -279,7 +294,7 @@ def random_post(bot, st, chat_id: int, group: str) -> bool:
     """Start a random picture collection, or send one random non-picture post.
 
     False means the index is unavailable and the caller should fall back."""
-    if IX is None:
+    if ensure() is None:
         return False
     gone = set(st["gone"])
     pool = [pid for pid in group_ids(group) if pid not in gone]
