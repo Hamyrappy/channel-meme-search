@@ -64,16 +64,17 @@ def media_file(msg: dict):
     """(Telegram file object, extension to save it with), or None for unsupported media."""
     if msg.get("photo"):
         return media.largest_photo(msg["photo"]), ".jpg"
+    # The MIME type comes first: Telegram turns GIFs into MP4s that often keep a «.gif» name.
     if msg.get("animation"):
-        # Telegram turns GIFs into silent MP4s; a real GIF document keeps its name.
         file = msg["animation"]
-        return file, named_suffix(file) or ".mp4"
+        mime = file.get("mime_type")
+        return file, ".gif" if mime == "image/gif" else VIDEO_SUFFIX.get(mime, ".mp4")
     if msg.get("video"):
         file = msg["video"]
-        return file, named_suffix(file) or VIDEO_SUFFIX.get(file.get("mime_type"), ".mp4")
+        return file, VIDEO_SUFFIX.get(file.get("mime_type")) or named_suffix(file) or ".mp4"
     if msg.get("audio"):
         file = msg["audio"]
-        return file, named_suffix(file) or AUDIO_SUFFIX.get(file.get("mime_type"), ".mp3")
+        return file, AUDIO_SUFFIX.get(file.get("mime_type")) or named_suffix(file) or ".mp3"
     if msg.get("voice"):
         return msg["voice"], ".ogg"
     if msg.get("document"):
@@ -121,7 +122,9 @@ def free_path(directory: Path, name: str) -> Path:
 def add_dir() -> Path:
     """Where added files go: CMS_ADD_DIR inside the folder (the folder itself when empty)."""
     directory = (config.FOLDER / config.ADD_DIR).resolve()
-    directory.relative_to(config.FOLDER)          # ValueError for «../elsewhere»
+    inside = directory.relative_to(config.FOLDER)          # ValueError for «../elsewhere»
+    if any(part.startswith(".") for part in inside.parts):
+        raise ValueError("CMS_ADD_DIR must not be hidden: the folder scan skips hidden folders")
     return directory
 
 
