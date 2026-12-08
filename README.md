@@ -6,6 +6,7 @@ A self-hosted Telegram bot that searches your own Telegram channel, or simply a 
 - **Search by picture.** Send the bot a picture and it finds similar ones in the channel.
 - **Inline in any chat.** Type `@your_bot cat on a keyboard` in any chat and pick a meme straight from the results.
 - **Optional groups.** Besides memes it can index art, videos, voice and audio, and text posts. Each group can be searched on its own, or everything at once.
+- **Adding by forwarding (folder mode).** Forward a meme to the bot and it saves the file to the folder; the next night makes it searchable.
 - **Optional voice transcription.** Voice messages and audio become searchable by what is said in them if you run a speech-to-text service.
 
 Only subscribers of your channel can use the bot (in folder mode: you and the people you list). It keeps itself up to date: every night it picks up the new posts, or the files added to the folder.

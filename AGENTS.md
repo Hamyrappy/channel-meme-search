@@ -23,6 +23,8 @@ Before configuring anything, ask the human these questions. Ask them one at a ti
 
    The owner may always use the bot. (In channel mode the default `subscribers` checks channel membership; `allowlist` and `anyone` work there too.)
 
+   In the same answer: **who may add memes by forwarding them to the bot?** → `CMS_CONTRIBUTORS`: `owner` (default), `users` (everyone who may use the bot) or numeric ids besides the owner. A forwarded picture, GIF, video or audio up to 20 MB is saved into `data/folder/added/` (`CMS_ADD_DIR`), named by the date and its caption, and indexed the next night. A photo sent directly, not forwarded, stays a search by picture.
+
 3. **What do you post to the channel (or keep in the folder)?** Memes only, or also art, videos, voice messages and audio, text posts? → `CMS_GROUPS`, comma-separated:
 
    | They post | Group |
@@ -246,7 +248,7 @@ Do these with the human, and tick each one only when it actually happened:
 - [ ] Sending the bot a picture from the channel returns it or similar ones (skip if `CMS_VISUAL_MODEL` is empty).
 - [ ] In any other chat, `@<bot> <query>` shows pictures above the input field, and choosing one sends it.
 - [ ] The nightly service is scheduled: `docker compose ps` shows `bot` and `nightly` running, and `docker compose logs nightly` shows `next nightly run: <date> <CMS_NIGHTLY_AT>`.
-- [ ] The bot sees new posts: after the human posts something to the channel, a file `data/state/new/<post number>.json` appears. The next night it is described and becomes searchable. To check right away, run `docker compose run --rm bot python -m cms nightly`; this spends a few cents, only on the new posts. For a folder: copy a new file into `data/folder`; the next night (or `nightly` now) indexes it.
+- [ ] The bot sees new posts: after the human posts something to the channel, a file `data/state/new/<post number>.json` appears. The next night it is described and becomes searchable. To check right away, run `docker compose run --rm bot python -m cms nightly`; this spends a few cents, only on the new posts. For a folder: forward a meme to the bot; it reacts with 👌 and the file appears in `data/folder/added/`; the next night (or `nightly` now) indexes it.
 - [ ] Folder mode with `allowlist`: someone not on the list gets "This bot is private…" with their id.
 
 ## Living with it
@@ -255,7 +257,7 @@ Do these with the human, and tick each one only when it actually happened:
 - Changed `.env`: `docker compose up -d --force-recreate`.
 - New code: `git pull && docker compose up -d --build`.
 - Backup: the whole `data/` directory (export, database, index, state) plus `.env`.
-- Folder mode: add, replace or delete files in `data/folder` at any time; the nightly run rescans it (`ingest-folder`) and describes what is new or changed. To add a user, put their id into `CMS_ALLOWED_USERS` and recreate the containers.
+- Folder mode: forward memes to the bot, or add, replace or delete files in `data/folder` at any time; the nightly run rescans it (`ingest-folder`) and describes what is new or changed. To add a user, put their id into `CMS_ALLOWED_USERS` and recreate the containers.
 - Owner commands in the bot: `/stats` (what the bot knows about the channel, or the folder), `/max <link or number>` (set the last post number), `/random` or `/r`, `/help`.
 
 ## Troubleshooting

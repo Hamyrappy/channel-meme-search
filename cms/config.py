@@ -78,7 +78,7 @@ if ACCESS == "subscribers" and SOURCE != "channel":
     raise ValueError("CMS_ACCESS=subscribers needs CMS_SOURCE=channel; use allowlist or anyone")
 
 
-def parse_users(value: str) -> frozenset:
+def parse_users(value: str, name: str = "CMS_ALLOWED_USERS") -> frozenset:
     """Numeric Telegram ids from a comma-separated list."""
     users = set()
     for item in value.split(","):
@@ -86,12 +86,21 @@ def parse_users(value: str) -> frozenset:
         if not item:
             continue
         if not item.lstrip("-").isdigit():
-            raise ValueError(f"CMS_ALLOWED_USERS must hold numeric Telegram ids, not {item!r}")
+            raise ValueError(f"{name} must hold numeric Telegram ids, not {item!r}")
         users.add(int(item))
     return frozenset(users)
 
 
 ALLOWED_USERS = parse_users(setting("ALLOWED_USERS"))
+
+# Folder mode: who may add memes by forwarding them to the bot. "owner" (default),
+# "users" (everyone who may use the bot) or numeric ids added to the owner.
+_CONTRIBUTORS = setting("CONTRIBUTORS", "owner").lower()
+CONTRIBUTORS_ALL = _CONTRIBUTORS == "users"
+CONTRIBUTORS = (frozenset() if _CONTRIBUTORS in ("owner", "users")
+                else parse_users(_CONTRIBUTORS, "CMS_CONTRIBUTORS"))
+# Subfolder of the folder that forwarded memes are saved into ("" for the folder itself).
+ADD_DIR = setting("ADD_DIR", "added")
 
 
 def folder_mode() -> bool:
