@@ -133,6 +133,13 @@ class AddTest(AddCase):
         suffixes = sorted(name.rsplit(".", 1)[1] for name in self.added_files())
         self.assertEqual(suffixes, ["gif", "mp4"])
 
+    def test_gif_converted_by_telegram_is_saved_as_mp4(self):
+        bot.handle_message(bot.empty_state(), message(animation={
+            "file_id": "gif", "file_unique_id": "Ug2", "file_name": "dance.gif", "mime_type": "video/mp4"}))
+        name = self.added_files()[0]
+        self.assertTrue(name.endswith(".mp4"))
+        self.assertEqual(folder.kind_of(self.folder / "added" / name), "video_file")
+
     def test_unsupported_and_too_large(self):
         bot.handle_message(bot.empty_state(), message(sticker={"file_id": "s", "file_unique_id": "Uk"}))
         bot.handle_message(bot.empty_state(), message(
@@ -148,11 +155,14 @@ class AddTest(AddCase):
         bot.handle_message(bot.empty_state(), message(photo=PHOTO, caption="cat"))
         self.assertIn("Saved: added/", self.telegram.texts()[0])
 
-    def test_add_dir_cannot_leave_the_folder(self):
-        with mock.patch.object(config, "ADD_DIR", "../outside"):
-            bot.handle_message(bot.empty_state(), message(photo=PHOTO))
-        self.assertFalse((config.ROOT / "outside").exists())
-        self.assertIn("Could not save", self.telegram.texts()[0])
+    def test_add_dir_cannot_leave_the_folder_or_be_hidden(self):
+        for value in ("../outside", ".hidden"):
+            with mock.patch.object(config, "ADD_DIR", value):
+                bot.handle_message(bot.empty_state(), message(photo=PHOTO))
+        self.assertEqual([p.name for p in config.ROOT.iterdir() if p.name == "outside"], [])
+        self.assertFalse((self.folder / ".hidden").exists())
+        self.assertNotIn("getFile", self.telegram.methods())
+        self.assertEqual(len([t for t in self.telegram.texts() if "Could not save" in t]), 2)
 
 
 class ContributorsTest(AddCase):
