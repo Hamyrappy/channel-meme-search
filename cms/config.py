@@ -49,7 +49,7 @@ LOCALE = setting("LOCALE", "en")
 # One English phrase about the channel, used in the describer prompt.
 CHANNEL_ABOUT = setting("CHANNEL_ABOUT", "a Telegram channel of saved memes")
 # Language the describer writes descriptions and tags in (users search in it).
-DESCRIBE_LANGUAGE = setting("DESCRIBE_LANGUAGE", "Russian")
+DESCRIBE_LANGUAGE = setting("DESCRIBE_LANGUAGE") or {"ru": "Russian"}.get(LOCALE, "English")
 
 # Chosen 2026-12-08 on 15 memes: Sonnet-level descriptions at about 1/12 of the price.
 DESCRIBE_MODEL = setting("DESCRIBE_MODEL") or "anthropic/claude-haiku-5.5"

@@ -35,7 +35,7 @@ Before configuring anything, ask the human these questions. Ask them one at a ti
 
 5. **Which language should the bot speak?** → `CMS_LOCALE`: `en` (default) or `ru`. For any other language, the bot's texts can be overridden in `data/strings.json` (format in `cms/strings.py`).
 
-6. **Which language will you type search queries in?** → `CMS_DESCRIBE_LANGUAGE`: the English name of the language, e.g. `Russian` (default) or `English`. Descriptions and tags are written in it, plus a few English tags. Word matching stems Russian and English only; other languages still work through semantic search, but less forgivingly. Settle this before the full `describe`, because changing it later means describing everything again.
+6. **Which language will you type search queries in?** → `CMS_DESCRIBE_LANGUAGE`: the English name of the language, e.g. `Russian` or `English`. If unset it follows `CMS_LOCALE` (`ru` → Russian, anything else → English). Descriptions and tags are written in it, plus a few English tags. Word matching stems Russian and English only; other languages still work through semantic search, but less forgivingly. Settle this before the full `describe`, because changing it later means describing everything again.
 
 7. **What is your budget, and how much do you care about description quality?** → `CMS_DESCRIBE_MODEL`:
    - `anthropic/claude-haiku-5.5` (default): about $0.0006 per picture, $0.60 per 1000 memes. Chosen on 15 real memes as Sonnet-level descriptions at about a twelfth of the price.
@@ -52,10 +52,17 @@ Before configuring anything, ask the human these questions. Ask them one at a ti
 The server needs Docker with the compose plugin (`docker compose version` must work). No GPU is needed; 1 GB of RAM and enough disk for the export are enough.
 
 ```sh
-git clone <repository URL> channel-meme-search
+git clone https://github.com/Hamyrappy/channel-meme-search channel-meme-search
 cd channel-meme-search
 mkdir -p data/archive
 id -u; id -g
+```
+
+Then copy the settings template right away, before any `docker compose` command (compose reads `.env` even to build; you fill it in step 6, after the interview):
+
+```sh
+cp .env.example .env
+chmod 600 .env
 ```
 
 Create `data/` yourself, as the user who will own it, before the first `docker compose` command. Otherwise Docker creates it as root and the container cannot write to it. The container runs as uid:gid 1000:1000. If `id -u` / `id -g` print something else, put `APP_UID=<uid>` and `APP_GID=<gid>` into `.env` in step 6, before building.
@@ -70,7 +77,7 @@ Create `data/` yourself, as the user who will own it, before the first `docker c
    curl -s "https://api.telegram.org/bot<TOKEN>/getUpdates"
    ```
 
-   Take `result[].message.from.id` → `CMS_OWNER_ID`. If `result` is empty, have the human send the bot another message and repeat.
+   Take `result[].message.from.id` → `CMS_OWNER_ID`. If `result` is empty, have the human send the bot another message and repeat. If the human already knows their numeric Telegram id, use it and skip the `curl`; they still must press **Start**.
 
 ### 3. Make the bot a channel admin
 
@@ -94,18 +101,20 @@ The export must sit **inside** `data/`, because the database stores file paths r
 rsync -a --info=progress2 ChatExport_2026-12-08/ user@server:channel-meme-search/data/archive/export/
 ```
 
+If the human gives you an archive instead (for example `ChatExport_2026-12-08.tgz` or `.zip`), unpack it so that `result.json` lands directly in `data/archive/export/`:
+
+```sh
+mkdir -p data/archive/export
+tar xzf ChatExport_2026-12-08.tgz -C data/archive/export --strip-components=1   # .zip: unzip, then move the folder contents
+```
+
 On the server, `data/archive/export/result.json` must exist. Inside the container this is `/data/archive/export`.
 
 ### 6. Fill `.env`
 
-```sh
-cp .env.example .env
-chmod 600 .env
-```
+`.env` already exists from step 1. Fill in `CMS_BOT_TOKEN`, `CMS_OWNER_ID`, `CMS_OPENROUTER_API_KEY` and the interview answers. Help the human create the OpenRouter key at https://openrouter.ai/settings/keys with a **credit limit** a little above the estimate. Keep comments on their own lines: `.env` has no inline comments. Delete a line to get the built-in default; an empty value means "off" for `CMS_VISUAL_MODEL`, `CMS_EMBED_MODEL` and `CMS_STT_URL`.
 
-Fill in `CMS_BOT_TOKEN`, `CMS_OWNER_ID`, `CMS_OPENROUTER_API_KEY` and the interview answers. Help the human create the OpenRouter key at https://openrouter.ai/settings/keys with a **credit limit** a little above the estimate. Keep comments on their own lines: `.env` has no inline comments. Delete a line to get the built-in default; an empty value means "off" for `CMS_VISUAL_MODEL`, `CMS_EMBED_MODEL` and `CMS_STT_URL`.
-
-Build the image:
+Build the image (the first build downloads Python and ffmpeg and takes 2–5 minutes; give the command enough time and do not interrupt it):
 
 ```sh
 docker compose build
@@ -128,6 +137,8 @@ docker compose run --rm bot python -m cms ingest /data/archive/export
 Check the log. `Channel bound: <title> -100…` means the bot now knows its channel. `media without a file: N` should be small; if it is large, the export lacks media or hit the size limit (see Troubleshooting). Re-running `ingest` is safe.
 
 ### 9. Try ten descriptions and show them
+
+Recommended for big archives, where a wrong language or model is expensive to redo; for a few dozen pictures the human may skip it.
 
 ```sh
 docker compose run --rm bot python -m cms describe --limit 10 --sample

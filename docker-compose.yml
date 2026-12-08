@@ -10,11 +10,6 @@
 #                                         learn file_ids for inline mode (once)
 
 x-cms: &cms
-  build:
-    context: .
-    args:
-      APP_UID: ${APP_UID:-1000}
-      APP_GID: ${APP_GID:-1000}
   image: channel-meme-search
   env_file: .env
   environment:
@@ -31,9 +26,18 @@ x-cms: &cms
 services:
   bot:
     <<: *cms
+    # Only this service builds the image; nightly reuses it (building one tag from
+    # two services in parallel fails with "image already exists").
+    build:
+      context: .
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
     command: ["python", "-m", "cms.bot"]
 
   nightly:
     <<: *cms
+    pull_policy: never
+    depends_on: [bot]
     # Runs "python -m cms nightly" every day at CMS_NIGHTLY_AT (default 03:10) in TZ.
     command: ["python", "-m", "cms.schedule"]
