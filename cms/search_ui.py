@@ -4,12 +4,15 @@ The group comes ready from the bot's panel (``cms.bot``). In "separate" mode an 
 result tells the user which other groups have hits; in "combined" mode every enabled
 group is searched at once under the pseudo-group ``config.COMBINED``. Pictures are
 sent as native albums of up to 10 when their file_ids are known (``cms.media``),
-everything else is forwarded from the channel.
+everything else is forwarded from the channel. In folder mode (``config.SOURCE``)
+files are sent instead of forwarded (``bot.send_post``), pictures without a known
+file_id are uploaded inside the album, and captions show file paths.
 
 The index is loaded once; without it the bot keeps running without search.
 
 ``bot`` arguments are the ``cms.bot`` module or any object with the same
-``call``, ``send``, ``forward``, ``log``, ``ApiError`` and ``MDB`` attributes.
+``call``, ``send``, ``forward``, ``log``, ``ApiError`` and ``MDB`` attributes
+(plus ``send_post`` and ``MAX_PHOTO_UPLOAD`` in folder mode).
 """
 import json
 import random
@@ -175,6 +178,9 @@ def session(bot, chat_id):
 
 
 def post_link(st, pid) -> str:
+    if config.folder_mode():
+        from cms import folder
+        return folder.display_path(pid)
     username = st.get("channel_username")
     if username:
         return f"https://t.me/{username}/{pid}"
@@ -190,6 +196,8 @@ _protection = {"checked": 0.0, "protected": True}
 
 def content_protected(bot, st) -> bool:
     """True when the channel forbids copying (or its status is unknown); cached briefly."""
+    if config.folder_mode():
+        return False                # the files are the owner's own
     if time.time() - _protection["checked"] < PROTECTION_TTL:
         return _protection["protected"]
     try:
@@ -208,25 +216,62 @@ def cached_files(bot, st, ids: list) -> dict:
     return media.lookup(bot.MDB, ids)
 
 
-def album_run(ids: list, cached: dict, gone: set) -> list:
-    """Leading run of [(post id, file_id)] that are known photos, ready for one album."""
+def album_run(ids: list, cached: dict, gone: set, uploadable: dict = None) -> list:
+    """Leading run of [(post id, file_id)] that are known photos, ready for one album.
+
+    With ``uploadable`` ({post id: path}, folder mode) photos without a file_id join
+    the run as (post id, None) and are uploaded with the album."""
     photos = []
     for pid in ids:
         entry = cached.get(pid)
-        if pid in gone or not entry or entry[0] != "photo":
+        if pid in gone:
             break
-        photos.append((pid, entry[1]))
+        if entry and entry[0] == "photo":
+            photos.append((pid, entry[1]))
+        elif not entry and uploadable and pid in uploadable:
+            photos.append((pid, None))
+        else:
+            break
     return photos
 
 
-def send_album(bot, st, chat_id, photos: list, first_number: int) -> bool:
-    """Send photos as one album; False when Telegram rejected the cached files."""
-    payload = [{"type": "photo", "media": file_id,
+def uploadable_photos(bot, ids: list) -> dict:
+    """{post id: path} of folder pictures small enough to upload as album photos."""
+    from cms import folder
+    found = {}
+    for pid, (kind, path, _) in folder.posts_info(ids).items():
+        try:
+            if kind == "photo" and path.stat().st_size <= bot.MAX_PHOTO_UPLOAD:
+                found[pid] = path
+        except OSError:
+            continue
+    return found
+
+
+def remember_album(bot, photos: list, sent) -> None:
+    """Record the file_ids of an uploaded album (folder mode)."""
+    for (pid, _), msg in zip(photos, sent if isinstance(sent, list) else []):
+        try:
+            media.remember(bot.MDB, pid, msg)
+        except Exception as error:  # the file_id store must never break delivery
+            bot.log("media:", repr(error))
+
+
+def send_album(bot, st, chat_id, photos: list, first_number: int, uploads: dict = None) -> bool:
+    """Send photos as one album; False when Telegram rejected the cached files.
+
+    ``uploads`` ({post id: path}) supplies the files of photos without a file_id."""
+    payload = [{"type": "photo", "media": file_id or f"attach://p{k}",
                 "caption": f"{first_number + k}. {post_link(st, pid)}"}
                for k, (pid, file_id) in enumerate(photos)]
+    params = {"chat_id": chat_id, "media": json.dumps(payload, ensure_ascii=False)}
     try:
-        bot.call("sendMediaGroup", {"chat_id": chat_id,
-                                    "media": json.dumps(payload, ensure_ascii=False)})
+        if not uploads:
+            bot.call("sendMediaGroup", params)
+        else:
+            files = {f"p{k}": uploads[pid] for k, (pid, file_id) in enumerate(photos) if not file_id}
+            sent = bot.call("sendMediaGroup", params, files=files, timeout=300)
+            remember_album(bot, photos, sent)
     except bot.ApiError as error:
         # A rejected cached file is recovered by forwarding the source posts.
         # An uncertain network result must not trigger duplicate sends.
@@ -243,6 +288,7 @@ def send_page(bot, st, chat_id, s, single=False) -> bool:
     albums = not single and is_picture_group(s["grp"])
     stop = min(len(s["ids"]), start + (PAGE if albums else 1))
     cached = cached_files(bot, st, s["ids"][start:stop]) if albums else {}
+    uploads = uploadable_photos(bot, s["ids"][start:stop]) if albums and config.folder_mode() else None
     sent = False
     while s["pos"] < stop:
         pos = s["pos"]
@@ -250,16 +296,23 @@ def send_page(bot, st, chat_id, s, single=False) -> bool:
         if s["ids"][pos] in gone:
             s["pos"] += 1
             continue
-        photos = album_run(s["ids"][pos:stop], cached, gone) if albums else []
-        if len(photos) >= 2 and send_album(bot, st, chat_id, photos, pos + 1):
+        photos = album_run(s["ids"][pos:stop], cached, gone, uploads) if albums else []
+        if len(photos) >= 2 and send_album(bot, st, chat_id, photos, pos + 1, uploads):
             s["pos"] += len(photos)
             sent = True
             continue
-        if bot.forward(st, chat_id, s["ids"][pos]):
+        if deliver(bot, st, chat_id, s["ids"][pos], pos + 1):
             sent = True
         s["pos"] += 1
     s["page_start"] = start
     return sent
+
+
+def deliver(bot, st, chat_id, pid, number=None):
+    """Send one post: forward it from the channel, or send the file in folder mode."""
+    if config.folder_mode():
+        return bot.send_post(st, chat_id, pid, number)
+    return bot.forward(st, chat_id, pid)
 
 
 def show_next(bot, st, chat_id: int, single=False):
@@ -284,8 +337,16 @@ def show_list(bot, chat_id: int, start: int, edit_msg=None):
     chunk = s["ids"][start:start + PAGE]
     lines = [t("list_header", group=group_label(s["grp"]), query=s["q"][:60],
                start=start + 1, stop=start + len(chunk), total=len(s["ids"]))]
+    paths = {}
+    if config.folder_mode():
+        from cms import folder
+        paths = {pid: info[2] for pid, info in folder.posts_info(chunk).items()}
     for k, pid in enumerate(chunk):
-        lines.append(f"{start + k + 1}. {shorten(IX.brief(pid).replace(chr(10), ' '), 110)}")
+        brief = IX.brief(pid).replace(chr(10), " ")
+        if pid in paths:
+            lines.append(f"{start + k + 1}. {paths[pid]}: {shorten(brief, 80)}")
+        else:
+            lines.append(f"{start + k + 1}. {shorten(brief, 110)}")
     params = {"chat_id": chat_id, "text": "\n".join(lines), "disable_web_page_preview": True,
               "reply_markup": list_keyboard(start, len(chunk), len(s["ids"]), s["sid"])}
     if edit_msg:
@@ -316,7 +377,7 @@ def random_post(bot, st, chat_id: int, group: str) -> bool:
                       is_random=True)
         return True
     for pid in random.sample(pool, min(RANDOM_FALLBACK_TRIES, len(pool))):
-        if bot.forward(st, chat_id, pid):
+        if deliver(bot, st, chat_id, pid):
             return True
     bot.send(chat_id, t("no_live_post"))
     return True

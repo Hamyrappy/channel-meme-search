@@ -8,7 +8,8 @@ An empty query lists the group's newest posts. Results come in pages of 20 (next
 
 Only posts with a known file_id (``cms.media``) can be shown: until ``cms.fileids``
 has walked the archive, inline sees only what the bot has forwarded or caught as a
-new channel post. Only channel subscribers get results; others get an empty answer
+new channel post (in folder mode: what it has uploaded). Only users allowed by
+CMS_ACCESS (channel subscribers by default) get results; others get an empty answer
 with a button leading to the bot's private chat.
 """
 import json
@@ -107,7 +108,10 @@ def page_of(db, ids: list, start: int) -> tuple:
 
 
 def refuse(bot, base: dict):
-    text = t("inline_members_only") if search_ui.IX is not None else t("inline_unavailable")
+    if search_ui.IX is None:
+        text = t("inline_unavailable")
+    else:
+        text = t("inline_members_only" if config.ACCESS == "subscribers" else "inline_not_allowed")
     bot.call("answerInlineQuery", dict(base, results="[]", cache_time=60, button=json.dumps(
         {"text": text, "start_parameter": "inline"}, ensure_ascii=False)))
 

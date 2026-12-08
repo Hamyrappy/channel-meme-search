@@ -29,19 +29,28 @@ answer for ten minutes. The owner always may.
 The bot learns its channel from ``cms ingest`` (written into the state) or from a
 post the owner forwards to it; as a channel admin it sees new posts itself.
 
+Folder mode (CMS_SOURCE=folder): the posts are files of a folder (``cms.folder``).
+There are no channel posts to forward, so the bot sends the files themselves: by a
+file_id from ``state/media.db`` when it has one, otherwise by uploading the file and
+recording the file_id Telegram returns. Access follows CMS_ACCESS (an allowlist by
+default) instead of channel membership, and channel posts are ignored.
+
 Run from the instance directory (CMS_HOME): ``python -m cms.bot``.
 """
 import json
+import mimetypes
 import random
 import re
+import secrets
 import signal
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
-from cms import config, inline, media, search_ui
+from cms import config, folder, inline, media, search_ui
 from cms.strings import all_locale_texts, group_label, t
 
 BOT = sys.modules[__name__]  # search_ui and inline call send/forward/call/ApiError from here
@@ -57,6 +66,9 @@ POLL_TIMEOUT = 50
 MAX_TRIES = 40               # attempts to find a live post for one /random
 MEMBER_TTL = 600             # seconds a getChatMember answer is cached
 MAX_PHOTO_QUERY = 10 * 1024 * 1024
+MAX_UPLOAD = 50 * 1024 * 1024          # Bot API upload limit
+MAX_PHOTO_UPLOAD = 10 * 1024 * 1024    # larger pictures are sent as documents
+UPLOAD_TIMEOUT = 300
 # The panel stays with a user until the bot sends a new one. Bump this when the
 # buttons change so everybody gets the new panel with their next message.
 PANEL_VERSION = 3
@@ -84,10 +96,35 @@ class ApiError(Exception):
         self.description = description or ""
 
 
-def _request(method: str, params: dict, timeout: int) -> dict:
+def multipart(params: dict, files: dict) -> tuple:
+    """(body, content type) of a multipart/form-data request; ``files`` maps field -> path."""
+    boundary = "cms-" + secrets.token_hex(16)
+    parts = []
+    for key, value in (params or {}).items():
+        if value is None:
+            continue
+        parts += [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n'.encode(),
+                  str(value).encode(), b"\r\n"]
+    for field, path in files.items():
+        path = Path(path)
+        name = re.sub(r'["\r\n\\]', "_", path.name)
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        parts += [(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; '
+                   f'filename="{name}"\r\nContent-Type: {mime}\r\n\r\n').encode(),
+                  path.read_bytes(), b"\r\n"]
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), "multipart/form-data; boundary=" + boundary
+
+
+def _request(method: str, params: dict, timeout: int, files: dict = None) -> dict:
     """One HTTP round trip; returns the decoded Bot API body (ok or not)."""
-    data = urllib.parse.urlencode({k: v for k, v in (params or {}).items() if v is not None}).encode()
-    request = urllib.request.Request(API.format(TOKEN, method), data=data)
+    if files:
+        data, content_type = multipart(params, files)
+        request = urllib.request.Request(API.format(TOKEN, method), data=data,
+                                         headers={"Content-Type": content_type})
+    else:
+        data = urllib.parse.urlencode({k: v for k, v in (params or {}).items() if v is not None}).encode()
+        request = urllib.request.Request(API.format(TOKEN, method), data=data)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode())
@@ -98,11 +135,13 @@ def _request(method: str, params: dict, timeout: int) -> dict:
             return {"ok": False, "error_code": error.code, "description": str(error)}
 
 
-def call(method: str, params: dict = None, timeout: int = 70, attempts: int = 3):
-    """Call a Bot API method and return its result, retrying network errors and 429."""
+def call(method: str, params: dict = None, timeout: int = 70, attempts: int = 3, files: dict = None):
+    """Call a Bot API method and return its result, retrying network errors and 429.
+
+    ``files`` ({field: path}) uploads files as multipart/form-data."""
     for attempt in range(attempts):
         try:
-            body = _request(method, params, timeout)
+            body = _request(method, params, timeout, files) if files else _request(method, params, timeout)
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             # A lost album reply is ambiguous: retrying could send it twice.
             if attempt == attempts - 1 or method == "sendMediaGroup":
@@ -259,8 +298,101 @@ def forward(st: dict, chat_id: int, mid: int):
     return msg
 
 
+# ---------------------------------------------------------------- folder mode delivery
+
+SEND_BY_TYPE = {       # media.py type -> (method, field) to send a known file_id
+    "photo": ("sendPhoto", "photo"), "animation": ("sendAnimation", "animation"),
+    "video": ("sendVideo", "video"), "audio": ("sendAudio", "audio"), "voice": ("sendVoice", "voice"),
+    "sticker": ("sendSticker", "sticker"), "document": ("sendDocument", "document"),
+}
+DOCUMENT = ("sendDocument", "document")
+
+
+class TooLarge(Exception):
+    """The file is over the Bot API upload limit."""
+
+
+def upload_method(kind: str, path: Path, size: int) -> tuple:
+    """(method, field) to upload a folder file of ``kind``."""
+    if kind == "photo":
+        return ("sendPhoto", "photo") if size <= MAX_PHOTO_UPLOAD else DOCUMENT
+    if kind == "animation":
+        return "sendAnimation", "animation"
+    if kind == "video_file" and path.suffix.lower() == ".mp4":
+        return "sendVideo", "video"
+    if kind == "audio_file" and path.suffix.lower() in (".mp3", ".m4a"):
+        return "sendAudio", "audio"
+    return DOCUMENT
+
+
+def send_file(chat_id: int, pid: int, caption: str = None, silent: bool = False, mdb=None):
+    """Send folder post ``pid`` as a file; the message, or None when the file is gone.
+
+    A known file_id is reused; otherwise the file is uploaded and the returned
+    file_id is recorded. Raises TooLarge for files over the upload limit."""
+    mdb = mdb if mdb is not None else MDB
+    info = folder.posts_info([pid]).get(pid)
+    if not info:
+        return None
+    kind, path, _ = info
+    base = {"chat_id": chat_id, "caption": caption, "disable_notification": True if silent else None}
+    known = media.lookup(mdb, [pid]).get(pid) if mdb is not None else None
+    if known:
+        method, field = SEND_BY_TYPE.get(known[0], DOCUMENT)
+        try:
+            return call(method, dict(base, **{field: known[1]}))
+        except ApiError as error:
+            if error.code != 400:
+                raise
+            log("stored file_id rejected, uploading again:", pid, error.description)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        log("file is gone:", path)
+        return None
+    if size > MAX_UPLOAD:
+        raise TooLarge(str(path))
+    method, field = upload_method(kind, path, size)
+    try:
+        msg = call(method, base, timeout=UPLOAD_TIMEOUT, files={field: path})
+    except ApiError as error:
+        if error.code != 400 or method == DOCUMENT[0]:
+            raise
+        log(method, "refused", pid, error.description, "- sending as a document")
+        msg = call(DOCUMENT[0], base, timeout=UPLOAD_TIMEOUT, files={DOCUMENT[1]: path})
+    if mdb is not None:
+        try:
+            media.remember(mdb, pid, msg)
+        except Exception as error:  # the file_id store must never break delivery
+            log("media:", repr(error))
+    return msg
+
+
+def send_post(st: dict, chat_id: int, pid: int, number: int = None):
+    """Folder mode's ``forward``: send the file captioned with its number and path."""
+    rel = folder.display_path(pid)
+    caption = f"{number}. {rel}" if number else rel
+    try:
+        return send_file(chat_id, pid, caption)
+    except TooLarge:
+        send(chat_id, t("file_too_large", path=rel))
+        return None
+
+
+def serve_folder(st: dict, chat_id: int) -> bool:
+    """A random folder file (used when there is no index); True if one went out."""
+    ids = folder.all_ids()
+    for pid in random.sample(ids, min(MAX_TRIES, len(ids))):
+        if send_post(st, chat_id, pid):
+            return True
+    send(chat_id, t("no_live_post"))
+    return False
+
+
 def serve(st: dict, chat_id: int, want=None) -> bool:
     """Forward a random post by number (used when there is no index); True if one went out."""
+    if config.folder_mode():
+        return serve_folder(st, chat_id)
     if not st["channel_id"] or not st["max_id"]:
         send(chat_id, t("channel_unknown"))
         return False
@@ -303,8 +435,13 @@ def learn_from_forward(st: dict, msg: dict) -> bool:
 
 
 def is_member(st: dict, user_id: int) -> bool:
+    """True when ``user_id`` may use the bot under CMS_ACCESS; the owner always may."""
     if user_id == OWNER:
         return True
+    if config.ACCESS == "anyone":
+        return True
+    if config.ACCESS == "allowlist":
+        return user_id in config.ALLOWED_USERS
     if not st["channel_id"]:
         return False
     cached = MEMBERS.get(user_id)
@@ -322,7 +459,9 @@ def is_member(st: dict, user_id: int) -> bool:
     return ok
 
 
-def not_member_text(st: dict) -> str:
+def not_member_text(st: dict, user_id: int = None) -> str:
+    if config.ACCESS != "subscribers":
+        return t("not_allowed", user_id=user_id or "?")
     if st.get("channel_username"):
         where = "@" + st["channel_username"]
     else:
@@ -331,6 +470,9 @@ def not_member_text(st: dict) -> str:
 
 
 def stats(st: dict) -> str:
+    if config.folder_mode():
+        return t("stats_folder", folder=st.get("folder") or config.FOLDER.name,
+                 files=len(folder.all_ids()), file_ids=len(media.known_ids(MDB)) if MDB else 0)
     if not st["channel_id"]:
         return t("stats_no_channel")
     known = st["known"]
@@ -450,14 +592,14 @@ def handle_message(st: dict, msg: dict):
     chat_id = chat.get("id")
     if chat.get("type") != "private" or user_id != chat_id:
         return  # private chats only
-    if user_id == OWNER and learn_from_forward(st, msg):
+    if user_id == OWNER and not config.folder_mode() and learn_from_forward(st, msg):
         return
     text = (msg.get("text") or "").strip()
     if not text and not msg.get("photo"):
         return
     if not is_member(st, user_id):
         log("not a subscriber:", describe_user(msg))
-        send(chat_id, not_member_text(st))
+        send(chat_id, not_member_text(st, user_id))
         return
     if msg.get("photo"):
         photo_query(st, msg, chat_id, user_id)
@@ -479,7 +621,7 @@ def handle_callback(st: dict, cq: dict):
     user_id = (cq.get("from") or {}).get("id")
     if not is_member(st, user_id):
         try:
-            call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": not_member_text(st)})
+            call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": not_member_text(st, user_id)})
         except ApiError:
             pass
         return
@@ -511,7 +653,8 @@ def dispatch(st: dict, update: dict):
     if "message" in update:
         handle_message(st, update["message"])
     elif "channel_post" in update:
-        handle_channel_post(st, update["channel_post"])
+        if not config.folder_mode():   # a folder instance has no channel
+            handle_channel_post(st, update["channel_post"])
     elif "callback_query" in update:
         handle_callback(st, update["callback_query"])
     elif "inline_query" in update:
@@ -587,7 +730,9 @@ def main() -> int:
     ME = (call("getMe") or {}).get("username", "")
     log("started as @%s" % ME)
     st = load_state()
-    if st["channel_id"]:
+    if config.folder_mode():
+        log("source: folder", config.FOLDER, "access:", config.ACCESS)
+    elif st["channel_id"]:
         log("channel:", st["channel_title"], st["channel_id"], "max_id:", st["max_id"])
     search_ui.load(log)
     MDB = media.connect()

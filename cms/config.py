@@ -60,6 +60,44 @@ VISUAL_MODEL = setting("VISUAL_MODEL", "voyageai/voyage-multimodal-3.5")
 STT_URL = setting("STT_URL")
 
 
+# Where the posts come from: a Telegram channel (an export plus new channel posts)
+# or a folder of meme files inside CMS_HOME (posts.file is stored relative to it).
+SOURCES = ("channel", "folder")
+SOURCE = setting("SOURCE", "channel").lower()
+if SOURCE not in SOURCES:
+    raise ValueError(f"CMS_SOURCE must be one of {', '.join(SOURCES)}, not {SOURCE!r}")
+FOLDER = (ROOT / (setting("FOLDER") or "folder")).resolve()
+
+# Who may use the bot besides the owner: channel subscribers, the owner plus
+# CMS_ALLOWED_USERS, or anyone who finds the bot.
+ACCESS_MODES = ("subscribers", "allowlist", "anyone")
+ACCESS = setting("ACCESS", "subscribers" if SOURCE == "channel" else "allowlist").lower()
+if ACCESS not in ACCESS_MODES:
+    raise ValueError(f"CMS_ACCESS must be one of {', '.join(ACCESS_MODES)}, not {ACCESS!r}")
+if ACCESS == "subscribers" and SOURCE != "channel":
+    raise ValueError("CMS_ACCESS=subscribers needs CMS_SOURCE=channel; use allowlist or anyone")
+
+
+def parse_users(value: str) -> frozenset:
+    """Numeric Telegram ids from a comma-separated list."""
+    users = set()
+    for item in value.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if not item.lstrip("-").isdigit():
+            raise ValueError(f"CMS_ALLOWED_USERS must hold numeric Telegram ids, not {item!r}")
+        users.add(int(item))
+    return frozenset(users)
+
+
+ALLOWED_USERS = parse_users(setting("ALLOWED_USERS"))
+
+
+def folder_mode() -> bool:
+    return SOURCE == "folder"
+
+
 def api_key() -> str:
     key = setting("OPENROUTER_API_KEY")
     if not key:

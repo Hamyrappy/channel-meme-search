@@ -1,6 +1,6 @@
 # Installing channel-meme-search for a human
 
-You are a coding agent setting up this bot for a person: its owner. At the end they have a Telegram bot that searches their own channel by words, by picture and inline, running in Docker on their server and updating itself every night.
+You are a coding agent setting up this bot for a person: its owner. At the end they have a Telegram bot that searches their memes by words, by picture and inline, running in Docker on their server and updating itself every night. The memes come either from their Telegram channel or from a plain folder of files (no channel needed).
 
 Ground rules:
 
@@ -13,7 +13,17 @@ Ground rules:
 
 Before configuring anything, ask the human these questions. Ask them one at a time, and skip the ones that do not apply. Write each answer into `.env`, using the setting named. At the end, show the human the resulting settings block.
 
-1. **What do you post to the channel?** Memes only, or also art, videos, voice messages and audio, text posts? → `CMS_GROUPS`, comma-separated:
+1. **Where are the memes: a Telegram channel, or a folder of files?** → `CMS_SOURCE`:
+   - `channel` (default): the bot indexes an export of the channel, forwards posts from it, picks up new posts by itself, and only channel subscribers may use it.
+   - `folder`: the memes are files on disk (pictures, GIFs, videos, audio, in any subfolders). The bot indexes the folder, sends the files themselves, and picks up added, changed and removed files every night. No channel, no channel admin rights, no Telegram Desktop export. File names become searchable text, so `cat_on_keyboard.jpg` is found by «cat on keyboard». The folder goes to `data/folder` (setting `CMS_FOLDER`, default `folder`; it must be inside `data/`).
+
+2. **Only for a folder: who may use the bot?** → `CMS_ACCESS`:
+   - `allowlist` (default for a folder): the owner plus the numeric Telegram ids in `CMS_ALLOWED_USERS`, comma-separated (e.g. `CMS_ALLOWED_USERS=123456789,987654321`). A person who is not on the list and writes to the bot is told their id, so they can send it to the owner.
+   - `anyone`: everybody who finds the bot. Each search spends a tiny amount on query embeddings.
+
+   The owner may always use the bot. (In channel mode the default `subscribers` checks channel membership; `allowlist` and `anyone` work there too.)
+
+3. **What do you post to the channel (or keep in the folder)?** Memes only, or also art, videos, voice messages and audio, text posts? → `CMS_GROUPS`, comma-separated:
 
    | They post | Group |
    |---|---|
@@ -23,29 +33,31 @@ Before configuring anything, ask the human these questions. Ask them one at a ti
    | voice messages and audio files | `audio` |
    | text posts and documents | `text` |
 
-   Example: `CMS_GROUPS=meme,art,video`. Pictures are split between `meme` and `art` by the describing model, from what each picture is, so the human does not sort anything. Round video messages (circles) are skipped: they are neither described, transcribed nor shown. In the same answer, get one English phrase about the channel for the describer's prompt → `CMS_CHANNEL_ABOUT` (default `a Telegram channel of saved memes`; e.g. `a Telegram channel of memes and digital art`).
+   Example: `CMS_GROUPS=meme,art,video`. Pictures are split between `meme` and `art` by the describing model, from what each picture is, so the human does not sort anything. Round video messages (circles) are skipped: they are neither described, transcribed nor shown. In the same answer, get one English phrase about the channel for the describer's prompt → `CMS_CHANNEL_ABOUT` (default `a Telegram channel of saved memes`; e.g. `a Telegram channel of memes and digital art`, or `a folder of saved memes`). In a folder, text posts do not exist and every audio file counts as `audio`.
 
-2. **Only if more than one group: should each kind be searched on its own, or all together?** For example, art and memes apart or together. → `CMS_SEARCH_MODE`:
+4. **Only if more than one group: should each kind be searched on its own, or all together?** For example, art and memes apart or together. → `CMS_SEARCH_MODE`:
    - `separate` (default): a row of group buttons under the input field. A query searches only the group of the pressed button, and groups never mix. A picture sent to the bot is matched against memes or art, whichever button is pressed. Then ask **which group should open first** → `CMS_DEFAULT_GROUP`, and **which one `@bot words` should search in other chats** → `CMS_INLINE_GROUP` (default `meme`). Inline queries can switch group with a prefix such as `art cat` or `🎨 cat`.
    - `combined`: no buttons, and every query searches all enabled groups at once. `CMS_DEFAULT_GROUP` and `CMS_INLINE_GROUP` are then ignored.
 
-3. **Only if `audio` is enabled: should voice messages and audio be searchable by what is said in them?** That needs a speech-to-text HTTP service compatible with agent-commons `packages/stt-server`. The contract is `POST` of the raw audio bytes, answered by JSON with a `"text"` string, and `"ok": false` or a non-2xx status on error. → `CMS_STT_URL`, e.g. `http://host.docker.internal:8765/transcribe` for a service on the same server (see step 12). If the answer is no, leave it empty: voice and audio posts are then found by their captions only.
+5. **Only if `audio` is enabled: should voice messages and audio be searchable by what is said in them?** That needs a speech-to-text HTTP service compatible with agent-commons `packages/stt-server`. The contract is `POST` of the raw audio bytes, answered by JSON with a `"text"` string, and `"ok": false` or a non-2xx status on error. → `CMS_STT_URL`, e.g. `http://host.docker.internal:8765/transcribe` for a service on the same server (see step 12). If the answer is no, leave it empty: voice and audio posts are then found by their captions only.
 
-4. **Do you want to find posts by sending the bot a picture?** → `CMS_VISUAL_MODEL`. Yes (recommended): keep the default `voyageai/voyage-multimodal-3.5`. The same model also checks that each description belongs to its picture (`verify`), for about $0.0001 per picture. No: set `CMS_VISUAL_MODEL=` (empty). This turns off picture search and the description check.
+6. **Do you want to find posts by sending the bot a picture?** → `CMS_VISUAL_MODEL`. Yes (recommended): keep the default `voyageai/voyage-multimodal-3.5`. The same model also checks that each description belongs to its picture (`verify`), for about $0.0001 per picture. No: set `CMS_VISUAL_MODEL=` (empty). This turns off picture search and the description check.
 
-5. **Which language should the bot speak?** → `CMS_LOCALE`: `en` (default) or `ru`. For any other language, the bot's texts can be overridden in `data/strings.json` (format in `cms/strings.py`).
+7. **Which language should the bot speak?** → `CMS_LOCALE`: `en` (default) or `ru`. For any other language, the bot's texts can be overridden in `data/strings.json` (format in `cms/strings.py`).
 
-6. **Which language will you type search queries in?** → `CMS_DESCRIBE_LANGUAGE`: the English name of the language, e.g. `Russian` or `English`. If unset it follows `CMS_LOCALE` (`ru` → Russian, anything else → English). Descriptions and tags are written in it, plus a few English tags. Word matching stems Russian and English only; other languages still work through semantic search, but less forgivingly. Settle this before the full `describe`, because changing it later means describing everything again.
+8. **Which language will you type search queries in?** → `CMS_DESCRIBE_LANGUAGE`: the English name of the language, e.g. `Russian` or `English`. If unset it follows `CMS_LOCALE` (`ru` → Russian, anything else → English). Descriptions and tags are written in it, plus a few English tags. Word matching stems Russian and English only; other languages still work through semantic search, but less forgivingly. Settle this before the full `describe`, because changing it later means describing everything again.
 
-7. **What is your budget, and how much do you care about description quality?** → `CMS_DESCRIBE_MODEL`:
+9. **What is your budget, and how much do you care about description quality?** → `CMS_DESCRIBE_MODEL`:
    - `anthropic/claude-haiku-5.5` (default): about $0.0006 per picture, $0.60 per 1000 memes. Chosen on 15 real memes as Sonnet-level descriptions at about a twelfth of the price.
    - `anthropic/claude-sonnet-5`: best quality, about $0.0071 per picture, $7.10 per 1000.
 
    A video costs about three pictures (three frames are sent). The exact price for their archive comes from `estimate` in step 7, before anything is spent.
 
-8. *(Optional)* **Your time zone, and when the nightly update should run** → `TZ` (e.g. `Europe/Moscow`, default `UTC`) and `CMS_NIGHTLY_AT` (`HH:MM`, default `03:10`).
+10. *(Optional)* **Your time zone, and when the nightly update should run** → `TZ` (e.g. `Europe/Moscow`, default `UTC`) and `CMS_NIGHTLY_AT` (`HH:MM`, default `03:10`).
 
 ## Step by step
+
+For a folder (`CMS_SOURCE=folder`), follow the same steps with these changes: skip steps 3 and 4 (no channel admin, no export), do step 5 as **5F** below, and use the folder variants given in steps 7, 8, 9, 14, 15 and 16.
 
 ### 1. Server and repository
 
@@ -110,6 +122,17 @@ tar xzf ChatExport_2026-12-08.tgz -C data/archive/export --strip-components=1   
 
 On the server, `data/archive/export/result.json` must exist. Inside the container this is `/data/archive/export`.
 
+### 5F. Folder mode: copy the folder to the server
+
+Copy the human's meme folder to `data/folder` (subfolders are fine; hidden files and unsupported types are skipped):
+
+```sh
+# from the human's computer
+rsync -a --info=progress2 Memes/ user@server:channel-meme-search/data/folder/
+```
+
+Supported: `jpg jpeg png webp` (pictures), `gif` (animations), `mp4 webm mov mkv` (videos), `mp3 m4a ogg oga opus wav flac` (audio). Inside the container the folder is `/data/folder`. Files over 50 MB are indexed but cannot be sent by the bot (Telegram's upload limit); pictures over 10 MB are sent as documents.
+
 ### 6. Fill `.env`
 
 `.env` already exists from step 1. Fill in `CMS_BOT_TOKEN`, `CMS_OWNER_ID`, `CMS_OPENROUTER_API_KEY` and the interview answers. Help the human create the OpenRouter key at https://openrouter.ai/settings/keys with a **credit limit** a little above the estimate. Keep comments on their own lines: `.env` has no inline comments. Delete a line to get the built-in default; an empty value means "off" for `CMS_VISUAL_MODEL`, `CMS_EMBED_MODEL` and `CMS_STT_URL`.
@@ -126,6 +149,8 @@ docker compose build
 docker compose run --rm bot python -m cms estimate /data/archive/export
 ```
 
+For a folder, give the folder instead: `python -m cms estimate /data/folder`.
+
 Show the human the whole output: posts to describe by kind, the price of describing, verifying and text vectors, and the assumptions. Add 5-10 % for re-descriptions. **Wait for an explicit yes** to that number. If `Posts to describe` is far below the number of pictures in the channel, the export lacks media; go back to step 4.
 
 ### 8. Load the export
@@ -133,6 +158,8 @@ Show the human the whole output: posts to describe by kind, the price of describ
 ```sh
 docker compose run --rm bot python -m cms ingest /data/archive/export
 ```
+
+For a folder: `docker compose run --rm bot python -m cms ingest-folder` (it reads `CMS_FOLDER`, so `CMS_SOURCE=folder` must already be in `.env`). It prints `Folder …: N files; added …, unsupported files skipped …`. Re-running it is safe: new files are added, changed ones are described again, removed ones are forgotten.
 
 Check the log. `Channel bound: <title> -100…` means the bot now knows its channel. `media without a file: N` should be small; if it is large, the export lacks media or hit the size limit (see Troubleshooting). Re-running `ingest` is safe.
 
@@ -145,7 +172,7 @@ docker compose run --rm bot python -m cms describe --limit 10 --sample
 docker compose run --rm bot python -m cms show --limit 10
 ```
 
-Each line is: post number | description | text on the picture | tags. The field is called `ru` for historical reasons; it holds text in `CMS_DESCRIBE_LANGUAGE`. Show the human a few lines with links to the posts: `https://t.me/c/<channel id without -100>/<post number>` (the channel id is in `data/state/state.json`). If they want another language or model, change `.env`, delete the sample descriptions (do this only now, before the full run) and repeat this step:
+Each line is: post number | description | text on the picture | tags. The field is called `ru` for historical reasons; it holds text in `CMS_DESCRIBE_LANGUAGE`. Show the human a few lines with links to the posts: `https://t.me/c/<channel id without -100>/<post number>` (the channel id is in `data/state/state.json`); for a folder, the file names (each file's `text` is its name). If they want another language or model, change `.env`, delete the sample descriptions (do this only now, before the full run) and repeat this step:
 
 ```sh
 docker compose run --rm bot python -m cms forget --yes
@@ -196,7 +223,7 @@ docker compose up -d
 docker compose logs bot
 ```
 
-The bot log must show `started as @<bot>`, `channel: <title> -100… max_id: …` and `search: index loaded in N s, M posts`. If it says `search unavailable`, the index was missing at start: run step 13, then `docker compose restart bot`.
+The bot log must show `started as @<bot>`, `channel: <title> -100… max_id: …` (for a folder: `source: folder /data/folder access: …`) and `search: index loaded in N s, M posts`. If it says `search unavailable`, the index was missing at start: run step 13, then `docker compose restart bot`.
 
 ### 15. Inline mode
 
@@ -209,15 +236,18 @@ The bot log must show `started as @<bot>`, `channel: <title> -100… max_id: …
 
    It forwards each indexed post silently to the owner's private chat with the bot, records the file, and deletes the forwards in batches. It runs at about one post per second (it prints the expected minutes), so for big archives use `tmux`. It is resumable. Warn the human that messages will flash in their chat with the bot. New posts are learned automatically from then on.
 
+   For a folder the same command uploads each indexed file once, silently, to the owner's private chat, records the file and deletes the message. Without it inline shows only files the bot has already sent to someone.
+
 ### 16. Acceptance checks
 
 Do these with the human, and tick each one only when it actually happened:
 
-- [ ] In a private chat with the bot, a query word brings back matching pictures from the channel (with **More ▶** / **List** buttons when there are many).
+- [ ] In a private chat with the bot, a query word brings back matching pictures from the channel (or the folder, captioned with their file paths) (with **More ▶** / **List** buttons when there are many).
 - [ ] Sending the bot a picture from the channel returns it or similar ones (skip if `CMS_VISUAL_MODEL` is empty).
 - [ ] In any other chat, `@<bot> <query>` shows pictures above the input field, and choosing one sends it.
 - [ ] The nightly service is scheduled: `docker compose ps` shows `bot` and `nightly` running, and `docker compose logs nightly` shows `next nightly run: <date> <CMS_NIGHTLY_AT>`.
-- [ ] The bot sees new posts: after the human posts something to the channel, a file `data/state/new/<post number>.json` appears. The next night it is described and becomes searchable. To check right away, run `docker compose run --rm bot python -m cms nightly`; this spends a few cents, only on the new posts.
+- [ ] The bot sees new posts: after the human posts something to the channel, a file `data/state/new/<post number>.json` appears. The next night it is described and becomes searchable. To check right away, run `docker compose run --rm bot python -m cms nightly`; this spends a few cents, only on the new posts. For a folder: copy a new file into `data/folder`; the next night (or `nightly` now) indexes it.
+- [ ] Folder mode with `allowlist`: someone not on the list gets "This bot is private…" with their id.
 
 ## Living with it
 
@@ -225,7 +255,8 @@ Do these with the human, and tick each one only when it actually happened:
 - Changed `.env`: `docker compose up -d --force-recreate`.
 - New code: `git pull && docker compose up -d --build`.
 - Backup: the whole `data/` directory (export, database, index, state) plus `.env`.
-- Owner commands in the bot: `/stats` (what the bot knows about the channel), `/max <link or number>` (set the last post number), `/random` or `/r`, `/help`.
+- Folder mode: add, replace or delete files in `data/folder` at any time; the nightly run rescans it (`ingest-folder`) and describes what is new or changed. To add a user, put their id into `CMS_ALLOWED_USERS` and recreate the containers.
+- Owner commands in the bot: `/stats` (what the bot knows about the channel, or the folder), `/max <link or number>` (set the last post number), `/random` or `/r`, `/help`.
 
 ## Troubleshooting
 
@@ -249,4 +280,8 @@ Do these with the human, and tick each one only when it actually happened:
 | `nightly` logs `CMS_NIGHTLY_AT must look like 03:10` and restarts | Fix the value (`HH:MM`, 24-hour). |
 | Transcription fails with connection refused | The STT service is down, still loading its model, or listening on `127.0.0.1` only. See step 12. |
 | Inline shows nothing | `/setinline` was not done, `cms.fileids` has not run yet, or the user is not a subscriber. |
+| `ingest-folder needs CMS_SOURCE=folder` | Set `CMS_SOURCE=folder` in `.env`. It refuses on a channel instance (and when `state/state.json` is bound to a channel) so a channel's index is never mixed with a folder. |
+| `The folder must be inside the instance directory /data` | Put the files under `data/` (default `data/folder`) and point `CMS_FOLDER` there. |
+| `No supported files in … but N are indexed. Refusing to forget them all` | The folder is empty or not mounted. Put the files back; the index is untouched. |
+| Folder mode: a file is not sent, the bot says it is larger than 50 MB | Telegram does not let bots upload files over 50 MB. Shrink or split the file. |
 | A picture query answers "Could not find similar pictures" | `CMS_VISUAL_MODEL` is empty, or `verify` never ran, so there are no picture vectors. |

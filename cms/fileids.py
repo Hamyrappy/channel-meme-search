@@ -6,6 +6,10 @@ with the bot messages flash and disappear. The pace is about one post per second
 Telegram does not throttle the bot. Already known posts are skipped, so an
 interrupted pass resumes where it stopped.
 
+In folder mode (CMS_SOURCE=folder) there is no channel to forward from: each indexed
+file is uploaded once, silently, to the owner's private chat, and the file_id of the
+upload is recorded; the messages are deleted the same way.
+
 Run from the instance directory: ``python -m cms.fileids [--groups meme,art,video,audio]``.
 """
 import argparse
@@ -67,13 +71,28 @@ def forward_one(owner: int, channel: int, pid: int):
         return None
 
 
-def walk(owner: int, channel: int, db, todo: list, trash: list, pace: float = PACE) -> tuple:
-    """Forward every post of ``todo``; return (file_ids learned, posts that failed)."""
+def upload_one(owner: int, pid: int, db):
+    """Folder mode: the uploaded message (its file_id already recorded), or None."""
+    try:
+        return bot.send_file(owner, pid, silent=True, mdb=db)
+    except bot.TooLarge:
+        log(pid, "not uploaded: larger than the 50 MB upload limit")
+    except bot.ApiError as error:
+        log(pid, "not uploaded:", error.description)
+    except OSError as error:
+        log(pid, "not uploaded:", type(error).__name__)
+    return None
+
+
+def walk(owner: int, channel, db, todo: list, trash: list, pace: float = PACE) -> tuple:
+    """Forward (or, with ``channel`` None, upload) every post of ``todo``;
+    return (file_ids learned, posts that failed)."""
     done = failed = 0
     for n, pid in enumerate(todo, 1):
-        msg = forward_one(owner, channel, pid)
+        msg = forward_one(owner, channel, pid) if channel is not None else upload_one(owner, pid, db)
         if msg:
-            media.remember(db, pid, msg)
+            if channel is not None:
+                media.remember(db, pid, msg)
             trash.append(msg["message_id"])
             done += 1
         else:
@@ -99,7 +118,7 @@ def main(argv=None) -> int:
     log(f"posts to walk: {len(todo)}, about {len(todo) * PACE / 60:.0f} min")
     trash = []
     try:
-        walk(config.OWNER_ID, channel_id(), db, todo, trash)
+        walk(config.OWNER_ID, None if config.folder_mode() else channel_id(), db, todo, trash)
     finally:  # whatever happens, no forwards are left in the private chat
         delete_forwards(config.OWNER_ID, trash)
     return 0

@@ -1,6 +1,7 @@
 """Estimate what describing and indexing a channel export will cost, before spending anything.
 
-Counts the posts of a Telegram Desktop export (``result.json``) that ``describe``
+Counts the posts of a Telegram Desktop export (``result.json``), or the files of a
+plain folder (folder mode, see ``cms.folder``), that ``describe``
 would send (respecting the enabled groups), reads the public OpenRouter price list
 (``GET {OPENROUTER_URL}/models``, no key needed) and prints an estimate with its
 assumptions. The pricing math (``estimate_cost``) is a pure function.
@@ -34,8 +35,13 @@ FETCH_TIMEOUT = 30
 # ---------------------------------------------------------------- counting
 
 def count_posts(export_dir) -> tuple:
-    """(all posts by kind, posts with an exported file by kind) of an export directory."""
+    """(all posts by kind, posts with an exported file by kind) of an export directory,
+    or of a plain folder of files (no ``result.json``), where every file has its file."""
     base = Path(export_dir).resolve()
+    if not (base / "result.json").exists() and base.is_dir():
+        from cms import folder
+        found = Counter(kind for _, _, kind in folder.scan(base)[0])
+        return found, Counter(found)
     data = json.loads((base / "result.json").read_text(encoding="utf-8"))
     every, with_file = Counter(), Counter()
     for message in channel_messages(data):

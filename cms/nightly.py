@@ -12,6 +12,10 @@ Queued files are deleted only after the index was rebuilt, so a failed night is
 simply retried by the next one. Run it from the instance directory (CMS_HOME) with
 any scheduler: ``python -m cms.nightly`` from cron, a systemd timer, or the docker
 compose ``nightly`` service, which runs ``cms.schedule``.
+
+In folder mode (CMS_SOURCE=folder) there is no channel queue: the night starts with
+``python -m cms ingest-folder`` (new, changed and removed files), then the same
+describe, verify, transcribe and build steps.
 """
 import json
 import os
@@ -124,6 +128,7 @@ def ingest_queue() -> tuple:
 # namespace. Transcription is not prefixed: the speech service is usually local.
 MODEL_COMMAND_PREFIX = shlex.split(config.setting("MODEL_COMMAND_PREFIX"))
 MODEL_STEPS = ("describe", "verify", "build", "enrich")
+FOLDER_STEP = "ingest-folder"
 
 
 def step_command(command: str, *args: str) -> list:
@@ -165,7 +170,23 @@ def transcribe() -> int:
     return step("transcribe")
 
 
+def main_folder() -> int:
+    """Folder mode: rescan the folder, then describe, verify, transcribe and build."""
+    scanned = step(FOLDER_STEP)
+    if scanned:
+        log("folder rescan failed; processing what is already indexed")
+    described, verified = describe_and_verify()
+    if verified:
+        log("verify failed, the index is not rebuilt")
+        return verified
+    speech = transcribe()
+    built = step("build")
+    return built or described or speech or scanned
+
+
 def main() -> int:
+    if config.folder_mode():
+        return main_folder()
     done, failed_albums, failures = ingest_queue()
     log(f"new posts: {len(done)}, failed downloads: {failures}")
     described, verified = describe_and_verify()

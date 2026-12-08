@@ -85,6 +85,7 @@ STRINGS = {
 
         "inline_untitled": "Post",
         "inline_members_only": "Only for channel subscribers",
+        "inline_not_allowed": "Only for allowed users",
         "inline_unavailable": "Search is not working right now",
 
         "not_member": "This bot is for subscribers of the channel {where}. Subscribe and write again.",
@@ -104,6 +105,12 @@ STRINGS = {
         "max_usage": "Give me a post link or a number: /max 12345",
         "max_set": "The upper bound is now No. {n}.",
         "api_error": "Failed: {error}",
+
+        # Folder mode (CMS_SOURCE=folder).
+        "not_allowed": "This bot is private. Ask its owner to add your Telegram id: {user_id}.",
+        "file_too_large": "{path} is larger than 50 MB, Telegram does not let bots send it.",
+        "stats_folder": ("Folder: {folder}\nIndexed files: {files}\n"
+                         "Files already on Telegram (file_id known): {file_ids}"),
     },
     "ru": {
         "group.art": "🎨 Арты",
@@ -163,6 +170,7 @@ STRINGS = {
 
         "inline_untitled": "Пост",
         "inline_members_only": "Только для подписчиков канала",
+        "inline_not_allowed": "Только для тех, кому разрешено",
         "inline_unavailable": "Поиск сейчас не работает",
 
         "not_member": "Этот бот для подписчиков канала {where}. Подпишись и напиши снова.",
@@ -182,6 +190,11 @@ STRINGS = {
         "max_usage": "Дай ссылку на пост или число: /max 12345",
         "max_set": "Верхняя граница теперь № {n}.",
         "api_error": "Не вышло: {error}",
+
+        "not_allowed": "Это закрытый бот. Попроси владельца добавить твой Telegram id: {user_id}.",
+        "file_too_large": "{path} больше 50 МБ, Telegram не даёт ботам его отправить.",
+        "stats_folder": ("Папка: {folder}\nФайлов в индексе: {files}\n"
+                         "Уже загружено в Telegram (известен file_id): {file_ids}"),
     },
 }
 

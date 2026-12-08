@@ -2,6 +2,7 @@
 
 Pipeline for a new channel: ingest EXPORT_DIR -> describe -> verify -> describe
 (redo dropped) -> verify -> transcribe -> build; then ``search`` to try it.
+For a folder of files (CMS_SOURCE=folder) the first step is ``ingest-folder [DIR]``.
 """
 import argparse
 import logging
@@ -18,6 +19,8 @@ def parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("ingest", help="load a Telegram Desktop export into the database")
     p.add_argument("export_dir")
+    p = sub.add_parser("ingest-folder", help="index a folder of meme files (CMS_SOURCE=folder)")
+    p.add_argument("folder", nargs="?", default=None, help="folder inside CMS_HOME; default CMS_FOLDER")
     p = sub.add_parser("describe", help="describe pictures and videos with the vision model")
     p.add_argument("--limit", type=int, default=0, help="describe at most this many posts")
     p.add_argument("--workers", type=int, default=5, help="parallel requests")
@@ -30,9 +33,9 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("search", help="try a query from the console")
     p.add_argument("query", nargs="+")
     p.add_argument("--group", default=None, help="restrict to one group, or 'all' for every enabled group")
-    p = sub.add_parser("estimate", help="estimate the describing cost of an export")
-    p.add_argument("export_dir")
-    sub.add_parser("nightly", help="fetch new channel posts and process them")
+    p = sub.add_parser("estimate", help="estimate the describing cost of an export or a folder")
+    p.add_argument("export_dir", help="a Telegram Desktop export or a plain folder of files")
+    sub.add_parser("nightly", help="fetch new posts (or rescan the folder) and process them")
     p = sub.add_parser("enrich", help="add gist and subjects to older descriptions (text-only, cheap)")
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--workers", type=int, default=6)
@@ -90,7 +93,7 @@ def forget(ids, yes: bool) -> int:
 
 # Commands that change the database or index files take one instance-wide lock, so
 # a manual run and the nightly job's steps never interleave.
-WRITE_COMMANDS = ("ingest", "describe", "verify", "transcribe", "build", "enrich", "forget")
+WRITE_COMMANDS = ("ingest", "ingest-folder", "describe", "verify", "transcribe", "build", "enrich", "forget")
 BUSY = 75                      # EX_TEMPFAIL: try again later
 
 
@@ -115,6 +118,9 @@ def dispatch(args) -> int:
     if command == "ingest":
         from cms import ingest
         return ingest.run(args.export_dir)
+    if command == "ingest-folder":
+        from cms import folder
+        return folder.run(args.folder)
     if command == "describe":
         from cms import describe
         return describe.run(limit=args.limit, workers=args.workers, sample=args.sample, ids=args.ids)

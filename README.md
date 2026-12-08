@@ -1,6 +1,6 @@
 # Channel meme search
 
-A self-hosted Telegram bot that searches your own Telegram channel. Out of the box it is for a channel of saved memes: type a few words and it finds the memes. It works from what a meme shows and what is written on it, so you do not need to remember the caption.
+A self-hosted Telegram bot that searches your own Telegram channel, or simply a folder of meme files if you have no channel. Out of the box it is for saved memes: type a few words and it finds the memes. It works from what a meme shows and what is written on it, so you do not need to remember the caption.
 
 - **Search by words.** Write to the bot in a private chat, e.g. «cat on a keyboard» or a phrase written on the picture. It answers with the matching posts from your channel.
 - **Search by picture.** Send the bot a picture and it finds similar ones in the channel.
@@ -8,12 +8,12 @@ A self-hosted Telegram bot that searches your own Telegram channel. Out of the b
 - **Optional groups.** Besides memes it can index art, videos, voice and audio, and text posts. Each group can be searched on its own, or everything at once.
 - **Optional voice transcription.** Voice messages and audio become searchable by what is said in them if you run a speech-to-text service.
 
-Only subscribers of your channel can use the bot. It keeps itself up to date: every night it picks up the new posts.
+Only subscribers of your channel can use the bot (in folder mode: you and the people you list). It keeps itself up to date: every night it picks up the new posts, or the files added to the folder.
 
 ## What you need
 
 - **A Telegram bot** from [@BotFather](https://t.me/BotFather), added to your channel as an administrator.
-- **An export of the channel** from Telegram Desktop, in JSON format with photos and other media you want searchable.
+- **An export of the channel** from Telegram Desktop, in JSON format with photos and other media you want searchable. Or, instead of a channel and its export, **a folder of memes** (pictures, GIFs, videos, audio) copied to the server.
 - **A small server with Docker**: any cheap VPS works, and you do not need a GPU. Pictures are described by a model in the cloud, so the server only stores the archive and answers queries.
 - **An [OpenRouter](https://openrouter.ai) API key** with a spending limit set on the key.
 

@@ -4,7 +4,7 @@
 #   docker compose up -d --build          start the bot and the nightly scheduler
 #   docker compose logs -f bot            watch the bot
 #   docker compose run --rm bot python -m cms <command>
-#                                         one-shot setup commands (ingest, estimate,
+#                                         one-shot setup commands (ingest, ingest-folder, estimate,
 #                                         describe, verify, transcribe, build, search)
 #   docker compose run --rm bot python -m cms.fileids
 #                                         learn file_ids for inline mode (once)
