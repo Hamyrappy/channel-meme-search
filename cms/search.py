@@ -106,12 +106,16 @@ def gist_text(descr: dict) -> str:
 
 # Extra vector sets besides the full document: {name: (text function, file stem)}.
 FIELD_VECTORS = {"lettering": (lettering_text, "lettering_vectors"), "gist": (gist_text, "gist_vectors")}
-# Rank-fusion weights; picture text and gist count more than the long description.
+# Rank-fusion weights, tuned 2026-12-08 on 66 queries over a 4,800-post channel
+# (half half-remembered lettering, half "what the meme is about"). Against equal
+# weights without field vectors: first-place hits 27 -> 29 for lettering queries and
+# 23 -> 25 for meaning queries. A separate lettering vector set did not help (its
+# weight 0 skips embedding it); the picture text works through the word index below.
 WEIGHTS = {"lexical": float(config.setting("WEIGHT_LEXICAL") or "1"),
            "full": float(config.setting("WEIGHT_FULL") or "1"),
-           "lettering": float(config.setting("WEIGHT_LETTERING") or "1.5"),
-           "gist": float(config.setting("WEIGHT_GIST") or "1.5"),
-           "image": float(config.setting("WEIGHT_IMAGE") or "1")}
+           "lettering": float(config.setting("WEIGHT_LETTERING") or "0"),
+           "gist": float(config.setting("WEIGHT_GIST") or "0.25"),
+           "image": float(config.setting("WEIGHT_IMAGE") or "0.5")}
 # bm25 column weights of the word index: lettering, gist, full document.
 FTS_WEIGHTS = (float(config.setting("FTS_WEIGHT_LETTERING") or "3"),
                float(config.setting("FTS_WEIGHT_GIST") or "2"), 1.0)
@@ -404,6 +408,9 @@ def update_text_vectors(docs: list) -> None:
     """Full-document vectors plus one set per FIELD_VECTORS entry (non-empty texts only)."""
     update_vectors([(d[0], d[3]) for d in docs], VEC, VEC_IDS, "full")
     for name, (_, stem) in FIELD_VECTORS.items():
+        if not WEIGHTS.get(name):
+            log.info("Vectors (%s): skipped, weight 0", name)
+            continue
         items = [(d[0], d[4][name]) for d in docs if d[4][name]]
         update_vectors(items, *vector_paths(stem), name)
 
@@ -503,6 +510,8 @@ class Index:
     def load_text_vectors(self):
         self.fields = {}
         for name, (_, stem) in FIELD_VECTORS.items():
+            if not WEIGHTS.get(name):
+                continue
             vec, ids_file = vector_paths(stem)
             if vec.exists() and ids_file.exists():
                 matrix = np.load(vec)
