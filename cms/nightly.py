@@ -88,7 +88,12 @@ def ingest_queue() -> tuple:
     db = sqlite3.connect(config.DB, timeout=60)
     albums, failed_albums, done, failures = {}, set(), [], 0
     for queued in queued_files():
-        post = json.loads(queued.read_text(encoding="utf-8"))
+        try:
+            post = json.loads(queued.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            log("skipping unreadable queue file", queued.name, type(error).__name__)
+            failures += 1
+            continue
         pid = post["message_id"]
         media_group = post.get("media_group_id")
         album = albums.setdefault(media_group, pid) if media_group else pid

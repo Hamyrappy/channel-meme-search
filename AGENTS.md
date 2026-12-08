@@ -23,7 +23,7 @@ Before configuring anything, ask the human these questions. Ask them one at a ti
    | voice messages and audio files | `audio` |
    | text posts and documents | `text` |
 
-   Example: `CMS_GROUPS=meme,art,video`. Pictures are split between `meme` and `art` by the describing model, from what each picture is, so the human does not sort anything. Round video messages are indexed but never shown. In the same answer, get one English phrase about the channel for the describer's prompt → `CMS_CHANNEL_ABOUT` (default `a Telegram channel of saved memes`; e.g. `a Telegram channel of memes and digital art`).
+   Example: `CMS_GROUPS=meme,art,video`. Pictures are split between `meme` and `art` by the describing model, from what each picture is, so the human does not sort anything. Round video messages (circles) are skipped: they are neither described, transcribed nor shown. In the same answer, get one English phrase about the channel for the describer's prompt → `CMS_CHANNEL_ABOUT` (default `a Telegram channel of saved memes`; e.g. `a Telegram channel of memes and digital art`).
 
 2. **Only if more than one group: should each kind be searched on its own, or all together?** For example, art and memes apart or together. → `CMS_SEARCH_MODE`:
    - `separate` (default): a row of group buttons under the input field. A query searches only the group of the pressed button, and groups never mix. A picture sent to the bot is matched against memes or art, whichever button is pressed. Then ask **which group should open first** → `CMS_DEFAULT_GROUP`, and **which one `@bot words` should search in other chats** → `CMS_INLINE_GROUP` (default `meme`). Inline queries can switch group with a prefix such as `art cat` or `🎨 cat`.

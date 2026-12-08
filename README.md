@@ -31,7 +31,7 @@ A video costs more than a picture because three frames are sent. Checking that e
 You can see the price for your own archive before anything is spent:
 
 ```
-python -m cms estimate <path to the export>
+docker compose run --rm bot python -m cms estimate /data/archive/export
 ```
 
 It counts what would be described and reads current prices from OpenRouter's public price list. It needs no key and spends nothing.

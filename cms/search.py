@@ -121,6 +121,14 @@ FTS_WEIGHTS = (float(config.setting("FTS_WEIGHT_LETTERING") or "3"),
                float(config.setting("FTS_WEIGHT_GIST") or "2"), 1.0)
 
 
+IMG_MODEL = config.INDEX_DIR / "img_vectors.model"
+
+
+def image_model():
+    """Visual model that made the stored image vectors, or None for legacy files."""
+    return IMG_MODEL.read_text().strip() if IMG_MODEL.exists() else None
+
+
 def vector_paths(stem: str):
     return config.INDEX_DIR / f"{stem}.npy", config.INDEX_DIR / f"{stem}.ids.json"
 
@@ -159,6 +167,17 @@ def normalized(rows: list) -> np.ndarray:
     return matrix / np.linalg.norm(matrix, axis=1, keepdims=True)
 
 
+def retryable(error: Exception) -> bool:
+    """True for errors after which repeating a paid request cannot double the charge."""
+    import socket
+    import urllib.error
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 429 or error.code >= 500
+    if isinstance(error, urllib.error.URLError):
+        return not isinstance(error.reason, (socket.timeout, TimeoutError))
+    return isinstance(error, ConnectionRefusedError)
+
+
 def embed_inputs(model: str, inputs: list, batch: int = 64, timeout: float = 120,
                  attempts: int = 4, retry_delay: float = 3, **extra) -> np.ndarray:
     """Unit-length embeddings for ``inputs`` (texts or multimodal items), order preserved."""
@@ -169,8 +188,11 @@ def embed_inputs(model: str, inputs: list, batch: int = 64, timeout: float = 120
             try:
                 data = post_json("embeddings", payload, timeout)["data"]
                 break
-            except Exception:
-                if attempt == attempts - 1:
+            except Exception as error:
+                # Retry only failures where the provider surely did not bill the batch:
+                # rate limits, server errors and connections that never opened. A read
+                # timeout may have been processed (and charged) already.
+                if attempt == attempts - 1 or not retryable(error):
                     raise
                 time.sleep(retry_delay * (attempt + 1))
         out += [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
@@ -368,11 +390,20 @@ def write_lexical(db, docs: list) -> None:
     db.commit()
 
 
+def model_matches(meta: dict, model: str) -> bool:
+    """Vectors from another model live in another space; files without a model are legacy."""
+    return meta.get("model") in (None, model)
+
+
 def load_vectors(vec: Path, ids_file: Path) -> dict:
     """Existing vectors keyed by (post id, text hash)."""
     if not (vec.exists() and ids_file.exists()):
         return {}
     meta = json.loads(ids_file.read_text())
+    if not model_matches(meta, config.EMBED_MODEL):
+        log.warning("%s was made by %s, not %s: embedding everything again",
+                    vec.name, meta.get("model"), config.EMBED_MODEL)
+        return {}
     matrix = np.load(vec)
     return {(i, h): matrix[k] for k, (i, h) in enumerate(zip(meta["ids"], meta["hashes"]))}
 
@@ -380,7 +411,7 @@ def load_vectors(vec: Path, ids_file: Path) -> dict:
 def write_vectors(vec: Path, ids_file: Path, ids: list, hashes: list, matrix: np.ndarray) -> None:
     """Publish ids first, then the matrix: the bot reloads when the matrix changes."""
     tmp_ids = ids_file.with_suffix(".tmp")
-    tmp_ids.write_text(json.dumps({"ids": ids, "hashes": hashes}))
+    tmp_ids.write_text(json.dumps({"ids": ids, "hashes": hashes, "model": config.EMBED_MODEL}))
     tmp_ids.replace(ids_file)
     tmp_vec = vec.with_suffix(".tmp")
     with open(tmp_vec, "wb") as fh:
@@ -514,13 +545,21 @@ class Index:
                 continue
             vec, ids_file = vector_paths(stem)
             if vec.exists() and ids_file.exists():
+                meta = json.loads(ids_file.read_text())
+                if not model_matches(meta, config.EMBED_MODEL):
+                    log.warning("Ignoring %s: made by another model; run build", vec.name)
+                    continue
                 matrix = np.load(vec)
-                ids = json.loads(ids_file.read_text())["ids"]
+                ids = meta["ids"]
                 if matrix.shape[0] == len(ids) and len(ids):
                     self.fields[name] = (ids, matrix)
-        if VEC.exists() and VEC_IDS.exists():
+        meta = json.loads(VEC_IDS.read_text()) if VEC.exists() and VEC_IDS.exists() else None
+        if meta is not None and not model_matches(meta, config.EMBED_MODEL):
+            log.warning("Ignoring text vectors made by %s; run build", meta.get("model"))
+            meta = None
+        if meta is not None:
             self.mat = np.load(VEC)
-            self.ids = json.loads(VEC_IDS.read_text())["ids"]
+            self.ids = meta["ids"]
             if self.mat.shape[0] != len(self.ids):
                 raise ValueError("Text vector identity mismatch")
         else:
@@ -548,6 +587,9 @@ class Index:
             stamp = (IMG_VEC.stat().st_mtime_ns, IMG_IDS.stat().st_mtime_ns)
             if stamp == self.image_stamp:
                 return
+            made_by = image_model()
+            if made_by not in (None, config.VISUAL_MODEL):
+                raise ValueError(f"Image vectors were made by {made_by}")
             ids = json.loads(IMG_IDS.read_text())
             matrix = np.load(IMG_VEC, allow_pickle=False)
             if matrix.ndim != 2 or len(ids) != matrix.shape[0] or len(set(ids)) != len(ids):

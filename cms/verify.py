@@ -78,6 +78,7 @@ def dhash(data: str) -> str:
 # Fields derived from the description text, not from the picture: adding them
 # (``enrich``) must not send an already verified description back to verification.
 DERIVED_FIELDS = ("gist", "subjects")
+LEGACY_BATCH_MODELS = ("claude-sonnet-5", "")
 
 
 def content_hash(data: str) -> str:
@@ -97,7 +98,10 @@ class ImageVectors:
 
     def __init__(self):
         self.vec = {}
-        if IMG_VEC.exists() and IMG_IDS.exists():
+        made_by = search.image_model()
+        if made_by not in (None, config.VISUAL_MODEL):
+            log.warning("Image vectors were made by %s: embedding pictures again", made_by)
+        elif IMG_VEC.exists() and IMG_IDS.exists():
             matrix = np.load(IMG_VEC)
             self.vec = dict(zip(json.loads(IMG_IDS.read_text()), matrix))
 
@@ -119,6 +123,7 @@ class ImageVectors:
         with open(tmp_vec, "wb") as fh:
             np.save(fh, np.stack([self.vec[i] for i in ids]) if ids else np.zeros((0, EMPTY_DIM), np.float32))
         tmp_vec.replace(IMG_VEC)
+        search.IMG_MODEL.write_text(config.VISUAL_MODEL + "\n")
 
 
 def judge(items: list, similarity: np.ndarray, individual: bool) -> dict:
@@ -155,8 +160,10 @@ def pending_batches(db) -> dict:
             continue
         path = image_file(pid, kind, rel)
         if path:
-            # One-post requests store a provider/model id; legacy batch rows do not.
-            individual = "/" in (model or "")
+            # Only descriptions from the original batch describer (stored under these
+            # bare model names) may be permuted inside their batch; all others are
+            # one post per request.
+            individual = (model or "") not in LEGACY_BATCH_MODELS
             batches.setdefault((ts, individual), []).append((pid, data, path))
     return batches
 

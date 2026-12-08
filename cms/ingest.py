@@ -72,6 +72,10 @@ def exported_file(message: dict, base: Path):
     if not value or value.startswith("("):  # "(File exceeds maximum size...)"
         return None
     path = (base / value).resolve()
+    try:
+        path.relative_to(base.resolve())     # export paths must stay inside the export
+    except ValueError:
+        return None
     return path if path.exists() else None
 
 

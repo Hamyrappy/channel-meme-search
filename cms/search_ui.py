@@ -184,13 +184,26 @@ def post_link(st, pid) -> str:
 
 # ---------------------------------------------------------------- delivery
 
-def cached_files(bot, st, ids: list) -> dict:
-    """Known file_ids for ``ids``, unless the channel forbids copying its content."""
+PROTECTION_TTL = 300            # seconds a channel's protected-content flag is cached
+_protection = {"checked": 0.0, "protected": True}
+
+
+def content_protected(bot, st) -> bool:
+    """True when the channel forbids copying (or its status is unknown); cached briefly."""
+    if time.time() - _protection["checked"] < PROTECTION_TTL:
+        return _protection["protected"]
     try:
         channel = bot.call("getChat", {"chat_id": st["channel_id"]})
+        protected = not isinstance(channel, dict) or bool(channel.get("has_protected_content", False))
     except bot.ApiError:
-        return {}
-    if not isinstance(channel, dict) or channel.get("has_protected_content", False):
+        return True                 # unknown now; do not cache a failure
+    _protection.update(checked=time.time(), protected=protected)
+    return protected
+
+
+def cached_files(bot, st, ids: list) -> dict:
+    """Known file_ids for ``ids``, unless the channel forbids copying its content."""
+    if content_protected(bot, st):
         return {}
     return media.lookup(bot.MDB, ids)
 

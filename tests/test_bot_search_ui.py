@@ -30,6 +30,7 @@ class SearchUiTest(unittest.TestCase):
         self.enterContext(support.no_network())
         self.enterContext(support.groups(["art", "meme", "video"]))
         search_ui.SESSIONS.clear()
+        search_ui._protection.update(checked=0.0)
 
     def use_index(self, posts, order=None):
         index = support.FakeIndex(posts, order)

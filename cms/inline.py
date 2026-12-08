@@ -121,6 +121,9 @@ def answer(bot, st: dict, iq: dict):
     group, text = parse(iq.get("query") or "")
     offset = iq.get("offset") or "0"
     start = int(offset) if offset.isdigit() else 0
+    if search_ui.content_protected(bot, st):
+        bot.call("answerInlineQuery", dict(base, results="[]", cache_time=60))
+        return
     results, next_offset = page_of(bot.MDB, candidate_ids(st, group, text), start)
     bot.call("answerInlineQuery", dict(base, results=json.dumps(results, ensure_ascii=False),
                                        cache_time=30, next_offset=next_offset))

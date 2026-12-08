@@ -241,6 +241,12 @@ class RunLock:
             self.handle = None
             return False
 
+    def release(self) -> None:
+        """Drop the lock (closing the file releases the flock)."""
+        if self.handle is not None:
+            self.handle.close()
+            self.handle = None
+
 
 def prepare(ids=None, limit=0, sample=False) -> list:
     """[(post id, image files, caption context)] ready to send."""

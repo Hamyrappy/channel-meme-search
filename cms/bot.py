@@ -502,7 +502,9 @@ def handle_channel_post(st: dict, post: dict):
     save_state(st)
     media.remember(MDB, mid, post)
     NEW_DIR.mkdir(parents=True, exist_ok=True)
-    (NEW_DIR / f"{mid}.json").write_text(json.dumps(post, ensure_ascii=False), encoding="utf-8")
+    tmp = NEW_DIR / f"{mid}.json.tmp"
+    tmp.write_text(json.dumps(post, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(NEW_DIR / f"{mid}.json")    # the nightly job never sees a half-written file
 
 
 def dispatch(st: dict, update: dict):

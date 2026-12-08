@@ -88,7 +88,29 @@ def forget(ids, yes: bool) -> int:
     return 0
 
 
+# Commands that change the database or index files take one instance-wide lock, so
+# a manual run and the nightly job's steps never interleave.
+WRITE_COMMANDS = ("ingest", "describe", "verify", "transcribe", "build", "enrich", "forget")
+BUSY = 75                      # EX_TEMPFAIL: try again later
+
+
 def run(args) -> int:
+    command = args.command
+    if command in WRITE_COMMANDS:
+        from cms import config
+        from cms.describe import RunLock
+        lock = RunLock(config.WORK / "pipeline.lock")
+        if not lock.acquire():
+            print(f"another pipeline command is running in {config.ROOT}; try later", file=sys.stderr)
+            return BUSY
+        try:
+            return dispatch(args)
+        finally:
+            lock.release()
+    return dispatch(args)
+
+
+def dispatch(args) -> int:
     command = args.command
     if command == "ingest":
         from cms import ingest
