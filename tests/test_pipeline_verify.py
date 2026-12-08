@@ -44,5 +44,16 @@ class DisabledTest(unittest.TestCase):
             self.assertEqual(verify.run(), {"ok": 0, "moved": 0, "dropped": 0})
 
 
+
+class ContentHashTest(unittest.TestCase):
+    def test_enrich_fields_do_not_change_the_hash(self):
+        import json as _json
+        from cms import verify as _verify
+        original = _json.dumps({"ru": "кот", "text": "", "id": 5}, ensure_ascii=False)
+        enriched = _json.loads(original)
+        enriched.update(gist="кот спит", subjects=["кот"])
+        self.assertEqual(_verify.content_hash(_json.dumps(enriched, ensure_ascii=False)),
+                         _verify.dhash(original))
+
 if __name__ == "__main__":
     unittest.main()

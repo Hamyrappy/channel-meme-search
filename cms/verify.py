@@ -75,6 +75,23 @@ def dhash(data: str) -> str:
     return hashlib.sha1(data.encode("utf-8")).hexdigest()[:16]
 
 
+# Fields derived from the description text, not from the picture: adding them
+# (``enrich``) must not send an already verified description back to verification.
+DERIVED_FIELDS = ("gist", "subjects")
+
+
+def content_hash(data: str) -> str:
+    """Hash of the picture-dependent part of a stored description."""
+    try:
+        descr = json.loads(data)
+    except ValueError:
+        return dhash(data)
+    if isinstance(descr, dict) and any(k in descr for k in DERIVED_FIELDS):
+        descr = {k: v for k, v in descr.items() if k not in DERIVED_FIELDS}
+        data = json.dumps(descr, ensure_ascii=False)
+    return dhash(data)
+
+
 class ImageVectors:
     """Cache of picture vectors: each post is embedded once."""
 
@@ -134,7 +151,7 @@ def pending_batches(db) -> dict:
                       VISUAL).fetchall()
     batches = {}
     for pid, data, ts, kind, rel, model in rows:
-        if done.get(pid) == dhash(data):
+        if done.get(pid) == content_hash(data):
             continue
         path = image_file(pid, kind, rel)
         if path:
@@ -151,7 +168,7 @@ def apply(db, verdicts: dict) -> None:
             db.execute("DELETE FROM verified WHERE id=?", (pid,))
         else:
             db.execute("UPDATE descr SET data=? WHERE id=?", (data, pid))
-            db.execute("INSERT OR REPLACE INTO verified VALUES (?,?,?)", (pid, dhash(data), sim))
+            db.execute("INSERT OR REPLACE INTO verified VALUES (?,?,?)", (pid, content_hash(data), sim))
 
 
 def run(dry: bool = False) -> dict:
