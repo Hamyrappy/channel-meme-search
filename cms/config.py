@@ -1,0 +1,129 @@
+"""Instance location, settings and content groups shared by every module.
+
+One code checkout serves any number of bots. Each bot is an instance directory
+(``CMS_HOME``, default: the current directory) holding ``.env``, ``archive/``,
+``index/``, ``state/`` and ``work/``. All settings are environment variables with
+the ``CMS_`` prefix; ``<CMS_HOME>/.env`` is read for any that are not already set.
+"""
+import os
+from pathlib import Path
+
+CODE = Path(__file__).resolve().parent
+ROOT = Path(os.environ.get("CMS_HOME") or os.getcwd()).resolve()
+
+
+def load_env(path: Path = None) -> None:
+    """Read KEY=VALUE lines from the instance .env without overriding the environment."""
+    env = path or ROOT / ".env"
+    if not env.exists():
+        return
+    for line in env.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_env()
+
+
+def setting(name: str, default: str = "") -> str:
+    """Return CMS_<name> from the environment, falling back to ``default``."""
+    return os.environ.get("CMS_" + name, default).strip()
+
+
+def _list(name: str, default: str) -> list:
+    return [item.strip() for item in setting(name, default).split(",") if item.strip()]
+
+
+DB = ROOT / setting("DB", "index/channel.db")
+STATE_DIR = ROOT / "state"
+WORK = ROOT / "work"
+INDEX_DIR = DB.parent
+
+BOT_TOKEN = setting("BOT_TOKEN")
+OWNER_ID = int(setting("OWNER_ID", "0") or 0)
+OPENROUTER_URL = setting("OPENROUTER_URL", "https://openrouter.ai/api/v1")
+LOCALE = setting("LOCALE", "en")
+
+# One English phrase about the channel, used in the describer prompt.
+CHANNEL_ABOUT = setting("CHANNEL_ABOUT", "a Telegram channel of saved memes")
+# Language the describer writes descriptions and tags in (users search in it).
+DESCRIBE_LANGUAGE = setting("DESCRIBE_LANGUAGE", "Russian")
+
+DESCRIBE_MODEL = setting("DESCRIBE_MODEL", "anthropic/claude-sonnet-5")
+EMBED_MODEL = setting("EMBED_MODEL", "qwen/qwen3-embedding-8b")
+# Empty disables image vectors: no search by picture and no description check.
+VISUAL_MODEL = setting("VISUAL_MODEL", "voyageai/voyage-multimodal-3.5")
+# Empty disables transcription. Any service compatible with agent-commons stt-server.
+STT_URL = setting("STT_URL")
+
+
+def api_key() -> str:
+    key = setting("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("CMS_OPENROUTER_API_KEY is not set")
+    return key
+
+
+# Content groups. Each enabled group gets a button; "separate" search never mixes
+# groups, "combined" searches every enabled group at once.
+ALL_GROUPS = ("meme", "art", "video", "audio", "text")
+GROUPS_ENABLED = [g for g in _list("GROUPS", "meme") if g in ALL_GROUPS] or ["meme"]
+SEARCH_MODE = setting("SEARCH_MODE", "separate")
+if SEARCH_MODE not in ("separate", "combined"):
+    SEARCH_MODE = "separate"
+DEFAULT_GROUP = setting("DEFAULT_GROUP", GROUPS_ENABLED[0])
+if DEFAULT_GROUP not in GROUPS_ENABLED:
+    DEFAULT_GROUP = GROUPS_ENABLED[0]
+COMBINED = "all"          # pseudo-group used when SEARCH_MODE is "combined"
+HIDDEN = "round"          # round video messages: indexed, never returned
+TEXT_PICTURE = ("meme", "screenshot", "diagram")
+
+
+def group_of(kind: str, descr: dict = None) -> str:
+    """Map a post to its content group; the visual role, not the medium, splits memes from art."""
+    if kind == "video_message":
+        return HIDDEN
+    if kind in ("video_file", "animation"):
+        return "video"
+    if kind in ("voice_message", "audio_file"):
+        return "audio"
+    if kind in ("text", "file"):
+        return "text"
+    d = descr or {}
+    role = d.get("content_role")
+    if role == "artwork":
+        return "art"
+    if role in ("meme", "information") or d.get("type") in TEXT_PICTURE:
+        return "meme"
+    return "art"
+
+
+def visible_group(group: str) -> str:
+    """Group a user can see the post under, or None when it is hidden or disabled."""
+    if group == HIDDEN or group not in GROUPS_ENABLED:
+        return None
+    return COMBINED if SEARCH_MODE == "combined" else group
+
+
+def still_image(path: Path, post_id: int):
+    """Give extensionless Telegram photos a readable filename for the vision model."""
+    if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+        return path
+    if path.suffix.lower() != ".bin":
+        return None
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(path) as image:
+            suffix = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}.get(image.format)
+    except (OSError, UnidentifiedImageError):
+        return None
+    if not suffix:
+        return None
+    directory = WORK / "frames"
+    directory.mkdir(exist_ok=True, parents=True)
+    alias = directory / f"{post_id}_original{suffix}"
+    if not alias.is_symlink():
+        alias.symlink_to(path)
+    return alias
