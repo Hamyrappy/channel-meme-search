@@ -229,12 +229,12 @@ def visual_image_query(data: bytes) -> np.ndarray:
 class QueryCache:
     """Persistent query-vector cache: a repeated query answers instantly and identically.
 
-    Keys are (model, text); vectors live in ``query_cache.db`` next to the index, so
+    Keys are (model, text); vectors live in ``state/query_cache.db`` (writable by the bot), so
     restarts keep them. A late provider answer still lands here for the next query.
     """
 
     def __init__(self, path: Path = None, size: int = None):
-        self.path = path or config.INDEX_DIR / "query_cache.db"
+        self.path = path or config.STATE_DIR / "query_cache.db"
         self.size = QUERY_CACHE_SIZE if size is None else size
         self.lock = threading.Lock()
 

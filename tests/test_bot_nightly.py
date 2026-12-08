@@ -101,5 +101,15 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(kwargs["cwd"], config.ROOT)
 
 
+
+class ModelCommandPrefixTest(unittest.TestCase):
+    def test_prefix_wraps_model_steps_only(self):
+        from cms import nightly
+        with mock.patch.object(nightly, "MODEL_COMMAND_PREFIX", ["proxy-run"]):
+            self.assertEqual(nightly.step_command("describe")[0], "proxy-run")
+            self.assertNotEqual(nightly.step_command("transcribe")[0], "proxy-run")
+        with mock.patch.object(nightly, "MODEL_COMMAND_PREFIX", []):
+            self.assertEqual(nightly.step_command("build")[1:], ["-m", "cms", "build"])
+
 if __name__ == "__main__":
     unittest.main()

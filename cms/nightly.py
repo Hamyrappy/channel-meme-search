@@ -16,6 +16,7 @@ compose ``nightly`` service, which runs ``cms.schedule``.
 import json
 import os
 import sqlite3
+import shlex
 import subprocess
 import sys
 import time
@@ -113,11 +114,29 @@ def ingest_queue() -> tuple:
 
 # ---------------------------------------------------------------- pipeline steps
 
+# Optional command prefix for steps that call model providers (describe, verify,
+# build), e.g. a launcher that routes traffic through a proxy or another network
+# namespace. Transcription is not prefixed: the speech service is usually local.
+MODEL_COMMAND_PREFIX = shlex.split(config.setting("MODEL_COMMAND_PREFIX"))
+MODEL_STEPS = ("describe", "verify", "build", "enrich")
+
+
+def step_command(command: str, *args: str) -> list:
+    """argv for ``python -m cms <command> <args>``, wrapped by the model prefix if set."""
+    argv = [sys.executable, "-m", "cms", command, *args]
+    if MODEL_COMMAND_PREFIX and command in MODEL_STEPS:
+        # Launchers may reset the environment, so pass the instance explicitly.
+        code_dir = str(config.CODE.parent)
+        argv = [*MODEL_COMMAND_PREFIX, "/usr/bin/env", f"CMS_HOME={config.ROOT}",
+                f"PYTHONPATH={code_dir}", *argv]
+    return argv
+
+
 def step(command: str, *args: str) -> int:
-    """Run ``python -m cms <command> <args>`` in the instance directory."""
+    """Run one pipeline step in the instance directory."""
     env = dict(os.environ, CMS_HOME=str(config.ROOT))
     log("running", command, *args)
-    return subprocess.run([sys.executable, "-m", "cms", command, *args], cwd=config.ROOT, env=env).returncode
+    return subprocess.run(step_command(command, *args), cwd=config.ROOT, env=env).returncode
 
 
 def describe_and_verify() -> tuple:
