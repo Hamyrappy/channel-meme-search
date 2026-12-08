@@ -111,6 +111,14 @@ STRINGS = {
         "file_too_large": "{path} is larger than 50 MB, Telegram does not let bots send it.",
         "stats_folder": ("Folder: {folder}\nIndexed files: {files}\n"
                          "Files already on Telegram (file_id known): {file_ids}"),
+        "help_add": ("To add a meme, forward it to me: a picture, GIF, video or audio up to 20 MB. "
+                     "I save it to the folder and react with 👌; it becomes searchable after the "
+                     "nightly run."),
+        "added": "Saved: {path}. It becomes searchable after the nightly run.",
+        "add_duplicate": "This file is already in the folder: {path}",
+        "add_too_large": "The file is larger than 20 MB, bots cannot download it. Put it into the folder by hand.",
+        "add_unsupported": "I save pictures, GIFs, videos and audio only.",
+        "add_failed": "Could not save the file: {error}",
     },
     "ru": {
         "group.art": "🎨 Арты",
@@ -195,6 +203,13 @@ STRINGS = {
         "file_too_large": "{path} больше 50 МБ, Telegram не даёт ботам его отправить.",
         "stats_folder": ("Папка: {folder}\nФайлов в индексе: {files}\n"
                          "Уже загружено в Telegram (известен file_id): {file_ids}"),
+        "help_add": ("Чтобы добавить мем, перешли его мне: картинку, GIF, видео или аудио до 20 МБ. "
+                     "Я сохраню его в папку и поставлю 👌, искаться он начнёт после ночной обработки."),
+        "added": "Сохранил: {path}. Искаться начнёт после ночной обработки.",
+        "add_duplicate": "Этот файл уже есть в папке: {path}",
+        "add_too_large": "Файл больше 20 МБ, боты не могут его скачать. Положи его в папку вручную.",
+        "add_unsupported": "Сохраняю только картинки, GIF, видео и аудио.",
+        "add_failed": "Не получилось сохранить файл: {error}",
     },
 }
 

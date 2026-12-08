@@ -33,7 +33,9 @@ Folder mode (CMS_SOURCE=folder): the posts are files of a folder (``cms.folder``
 There are no channel posts to forward, so the bot sends the files themselves: by a
 file_id from ``state/media.db`` when it has one, otherwise by uploading the file and
 recording the file_id Telegram returns. Access follows CMS_ACCESS (an allowlist by
-default) instead of channel membership, and channel posts are ignored.
+default) instead of channel membership, and channel posts are ignored. A contributor
+(CMS_CONTRIBUTORS, the owner by default) adds memes by forwarding them to the bot
+(``cms.add``); the next nightly run indexes them.
 
 Run from the instance directory (CMS_HOME): ``python -m cms.bot``.
 """
@@ -50,7 +52,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from cms import config, folder, inline, media, search_ui
+from cms import add, config, folder, inline, media, search_ui
 from cms.strings import all_locale_texts, group_label, t
 
 BOT = sys.modules[__name__]  # search_ui and inline call send/forward/call/ApiError from here
@@ -481,8 +483,20 @@ def stats(st: dict) -> str:
              text=sum(1 for v in known.values() if v == "text"), gone=len(st["gone"]))
 
 
-def help_text() -> str:
-    return t("help" if panel_buttons() else "help_no_panel", bot=ME)
+def may_add(st: dict, user_id: int) -> bool:
+    """True when ``user_id`` may add memes to the folder by forwarding them."""
+    if not config.folder_mode():
+        return False
+    if user_id == OWNER or user_id in config.CONTRIBUTORS:
+        return True
+    return config.CONTRIBUTORS_ALL and is_member(st, user_id)
+
+
+def help_text(st: dict = None, user_id: int = None) -> str:
+    text = t("help" if panel_buttons() else "help_no_panel", bot=ME)
+    if st is not None and may_add(st, user_id):
+        text += "\n\n" + t("help_add")
+    return text
 
 
 # ---------------------------------------------------------------- search by picture
@@ -551,7 +565,7 @@ def refresh_panel(st: dict, chat_id: int, user_id: int, text: str) -> bool:
 
 def handle_command(st: dict, chat_id: int, user_id: int, cmd: str, text: str):
     if cmd in ("/start", "/help"):
-        send(chat_id, help_text(), keyboard=True)
+        send(chat_id, help_text(st, user_id), keyboard=True)
     elif cmd == "/stats":
         if user_id == OWNER:
             send(chat_id, stats(st))
@@ -562,7 +576,7 @@ def handle_command(st: dict, chat_id: int, user_id: int, cmd: str, text: str):
         if not search_ui.random_post(BOT, st, chat_id, mode_of(st, user_id)):
             serve(st, chat_id)
     else:
-        send(chat_id, help_text(), keyboard=True)
+        send(chat_id, help_text(st, user_id), keyboard=True)
 
 
 def set_max(st: dict, chat_id: int, arg: str):
@@ -593,6 +607,10 @@ def handle_message(st: dict, msg: dict):
     if chat.get("type") != "private" or user_id != chat_id:
         return  # private chats only
     if user_id == OWNER and not config.folder_mode() and learn_from_forward(st, msg):
+        return
+    if add.addable(msg) and may_add(st, user_id):
+        log("request:", describe_user(msg), "add")
+        add.save(BOT, chat_id, msg, MDB)
         return
     text = (msg.get("text") or "").strip()
     if not text and not msg.get("photo"):
