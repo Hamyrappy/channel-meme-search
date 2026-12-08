@@ -24,6 +24,7 @@ import sqlite3
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 import numpy as np
 import snowballstemmer
@@ -37,7 +38,14 @@ VEC_IDS = config.INDEX_DIR / "vectors.ids.json"
 IMG_VEC = config.INDEX_DIR / "img_vectors.npy"
 IMG_IDS = config.INDEX_DIR / "img_vectors.ids.json"
 
-QUERY_TIMEOUT = 2.5          # seconds a live query may wait for the embedding providers
+# Seconds a live query waits for the embedding providers. The text embedding model
+# answers in about 1.5 s typically but past 2.5 s for roughly a third of queries
+# (measured 2026-12-08), so a tight deadline silently dropped the semantic ranker.
+QUERY_TIMEOUT = float(config.setting("QUERY_TIMEOUT", "5"))
+# A second identical request is sent when the first has not answered by then;
+# whichever returns first wins. Query embeddings cost a millionth of a dollar.
+QUERY_HEDGE_AFTER = float(config.setting("QUERY_HEDGE_AFTER", "1.5"))
+QUERY_CACHE_SIZE = int(config.setting("QUERY_CACHE_SIZE", "5000"))
 QUERY_PREFIX = ("Instruct: Given a search query, retrieve saved Telegram posts (pictures, texts, "
                 "voice notes) that match it\nQuery: ")
 RRF_K = 60
@@ -45,8 +53,8 @@ POOL = 300                   # candidates taken from each ranking
 DOC_EMBED_CHARS = 4000
 MAX_QUERY_PIXELS = 20_000_000
 
-_QUERY_WORKERS = concurrent.futures.ThreadPoolExecutor(max_workers=2)
-_QUERY_SLOTS = threading.BoundedSemaphore(2)
+_QUERY_WORKERS = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+_QUERY_SLOTS = threading.BoundedSemaphore(8)
 
 _ru = snowballstemmer.stemmer("russian")
 _en = snowballstemmer.stemmer("english")
@@ -182,6 +190,96 @@ def visual_image_query(data: bytes) -> np.ndarray:
             raise ValueError("Image dimensions exceed the supported limit")
         url = jpeg_data_url(image, 1024, 85)
     return single_vector({"content": [{"type": "image_url", "image_url": {"url": url}}]})
+
+
+class QueryCache:
+    """Persistent query-vector cache: a repeated query answers instantly and identically.
+
+    Keys are (model, text); vectors live in ``query_cache.db`` next to the index, so
+    restarts keep them. A late provider answer still lands here for the next query.
+    """
+
+    def __init__(self, path: Path = None, size: int = None):
+        self.path = path or config.INDEX_DIR / "query_cache.db"
+        self.size = QUERY_CACHE_SIZE if size is None else size
+        self.lock = threading.Lock()
+
+    def _db(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.path, timeout=5)
+        db.execute("CREATE TABLE IF NOT EXISTS q (model TEXT, text TEXT, vec BLOB, used REAL, "
+                   "PRIMARY KEY (model, text))")
+        return db
+
+    def get(self, model: str, text: str):
+        if self.size <= 0:
+            return None
+        with self.lock:
+            db = self._db()
+            try:
+                row = db.execute("SELECT vec FROM q WHERE model=? AND text=?", (model, text)).fetchone()
+                if row:
+                    db.execute("UPDATE q SET used=? WHERE model=? AND text=?", (time.time(), model, text))
+                    db.commit()
+            finally:
+                db.close()
+        return np.frombuffer(row[0], dtype=np.float32).copy() if row else None
+
+    def put(self, model: str, text: str, vector: np.ndarray) -> None:
+        if self.size <= 0:
+            return
+        with self.lock:
+            db = self._db()
+            try:
+                db.execute("INSERT OR REPLACE INTO q VALUES (?,?,?,?)",
+                           (model, text, np.asarray(vector, dtype=np.float32).tobytes(), time.time()))
+                db.execute("DELETE FROM q WHERE rowid IN (SELECT rowid FROM q ORDER BY used DESC "
+                           "LIMIT -1 OFFSET ?)", (self.size,))
+                db.commit()
+            finally:
+                db.close()
+
+
+QUERY_CACHE = QueryCache()
+
+
+def hedged(call, hedge_after: float = None):
+    """Run ``call()``; if it has not answered within ``hedge_after`` seconds, race a second copy.
+
+    Returns the first successful result; raises the last error when both fail.
+    """
+    hedge_after = QUERY_HEDGE_AFTER if hedge_after is None else hedge_after
+    done = threading.Event()
+    results, errors = [], []
+
+    def attempt():
+        try:
+            value = call()
+            results.append(value)
+            done.set()
+        except Exception as error:  # noqa: BLE001 - reported to the caller below
+            errors.append(error)
+            if len(errors) >= started[0]:
+                done.set()
+
+    started = [1]
+    threading.Thread(target=attempt, daemon=True).start()
+    if not done.wait(hedge_after) and hedge_after > 0:
+        started[0] = 2
+        threading.Thread(target=attempt, daemon=True).start()
+    done.wait()
+    if results:
+        return results[0]
+    raise errors[-1]
+
+
+def cached_query_vector(model: str, text: str, compute) -> np.ndarray:
+    """Query vector from the cache, else from ``compute()`` (hedged) and stored."""
+    vector = QUERY_CACHE.get(model, text)
+    if vector is None:
+        vector = hedged(compute)
+        QUERY_CACHE.put(model, text, vector)
+    return vector
 
 
 def submit_query(function, *args):
@@ -411,11 +509,13 @@ class Index:
             db.close()
 
     def dense_text(self, query):
-        vector = embed([QUERY_PREFIX + query], timeout=QUERY_TIMEOUT, attempts=1)[0]
+        text = QUERY_PREFIX + query
+        vector = cached_query_vector(config.EMBED_MODEL, text, lambda: embed(
+            [text], timeout=QUERY_TIMEOUT, attempts=1)[0])
         return [self.ids[k] for k in np.argsort(-(self.mat @ vector))[:POOL]]
 
     def dense_images(self, query):
-        vector = visual_query(query)
+        vector = cached_query_vector("visual:" + config.VISUAL_MODEL, query, lambda: visual_query(query))
         return [self.image_ids[k] for k in np.argsort(-(self.image_mat @ vector))[:POOL]]
 
     def semantic(self, query) -> list:
@@ -425,13 +525,21 @@ class Index:
             functions.append(self.dense_text)
         if self.image_ids:
             functions.append(self.dense_images)
-        futures = [f for f in (submit_query(fn, query) for fn in functions) if f]
+        submitted = [(submit_query(fn, query), fn) for fn in functions]
+        for future, fn in submitted:
+            if future is None:
+                log.warning("Ranker %s skipped: all query workers busy", fn.__name__)
+        submitted = [(future, fn) for future, fn in submitted if future]
+        futures = [future for future, _ in submitted]
         if not futures:
             return []
+        started = time.time()
         completed, pending = concurrent.futures.wait(futures, timeout=QUERY_TIMEOUT)
         ranked_lists = []
-        for future in futures:
+        for future, function in submitted:
             if future not in completed:
+                log.warning("Ranker %s missed the %.1f s deadline; results use the others",
+                            function.__name__, time.time() - started)
                 continue
             try:
                 ranked_lists.append(future.result())
