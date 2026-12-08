@@ -33,6 +33,9 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("estimate", help="estimate the describing cost of an export")
     p.add_argument("export_dir")
     sub.add_parser("nightly", help="fetch new channel posts and process them")
+    p = sub.add_parser("enrich", help="add gist and subjects to older descriptions (text-only, cheap)")
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--workers", type=int, default=6)
     p = sub.add_parser("show", help="print stored descriptions for a human to review")
     p.add_argument("--limit", type=int, default=15)
     p = sub.add_parser("forget", help="delete stored descriptions so they are made again")
@@ -107,6 +110,9 @@ def run(args) -> int:
     if command == "estimate":
         from cms import estimate
         return estimate.run(args.export_dir)
+    if command == "enrich":
+        from cms import enrich
+        return enrich.run(limit=args.limit, workers=args.workers)
     if command == "show":
         return show(args.limit)
     if command == "forget":

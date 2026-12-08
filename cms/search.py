@@ -91,6 +91,36 @@ def doc_text(row, descr: dict) -> str:
     return "\n".join(p for p in parts if p).strip()
 
 
+def lettering_text(descr: dict) -> str:
+    """Verbatim text on the picture: what people half-remember and type."""
+    return (descr or {}).get("text", "").strip()
+
+
+def gist_text(descr: dict) -> str:
+    """The point of the post and its main subjects; empty for descriptions made
+    before these fields existed (use ``python -m cms enrich`` to fill them)."""
+    descr = descr or {}
+    parts = [descr.get("gist", "").strip(), ", ".join(as_list(descr.get("subjects")))]
+    return ". ".join(p for p in parts if p)
+
+
+# Extra vector sets besides the full document: {name: (text function, file stem)}.
+FIELD_VECTORS = {"lettering": (lettering_text, "lettering_vectors"), "gist": (gist_text, "gist_vectors")}
+# Rank-fusion weights; picture text and gist count more than the long description.
+WEIGHTS = {"lexical": float(config.setting("WEIGHT_LEXICAL") or "1"),
+           "full": float(config.setting("WEIGHT_FULL") or "1"),
+           "lettering": float(config.setting("WEIGHT_LETTERING") or "1.5"),
+           "gist": float(config.setting("WEIGHT_GIST") or "1.5"),
+           "image": float(config.setting("WEIGHT_IMAGE") or "1")}
+# bm25 column weights of the word index: lettering, gist, full document.
+FTS_WEIGHTS = (float(config.setting("FTS_WEIGHT_LETTERING") or "3"),
+               float(config.setting("FTS_WEIGHT_GIST") or "2"), 1.0)
+
+
+def vector_paths(stem: str):
+    return config.INDEX_DIR / f"{stem}.npy", config.INDEX_DIR / f"{stem}.ids.json"
+
+
 def hash_text(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
 
@@ -309,62 +339,73 @@ def post_rows(db) -> list:
 
 
 def collect_docs(db) -> list:
-    """[(id, kind, group, text)] for every post that has anything searchable."""
+    """[(id, kind, group, text, fields)] for every post that has anything searchable;
+    ``fields`` maps each FIELD_VECTORS name to its text (possibly empty)."""
     docs = []
     for row in post_rows(db):
         descr = json.loads(row["data"]) if row["data"] else {}
         text = doc_text(row, descr)
         if text:
-            docs.append((row["id"], row["kind"], config.group_of(row["kind"], descr), text))
+            fields = {name: fn(descr) for name, (fn, _) in FIELD_VECTORS.items()}
+            docs.append((row["id"], row["kind"], config.group_of(row["kind"], descr), text, fields))
     return docs
 
 
 def write_lexical(db, docs: list) -> None:
     db.execute("BEGIN")
     db.execute("DROP TABLE IF EXISTS fts")
-    db.execute("CREATE VIRTUAL TABLE fts USING fts5(body, tokenize='unicode61')")
+    db.execute("CREATE VIRTUAL TABLE fts USING fts5(lettering, gist, body, tokenize='unicode61')")
     db.execute("DROP TABLE IF EXISTS docs")
     db.execute("CREATE TABLE docs (id INTEGER PRIMARY KEY, kind TEXT, grp TEXT, body TEXT)")
-    db.executemany("INSERT INTO fts(rowid, body) VALUES (?,?)",
-                   [(pid, " ".join(stems(text))) for pid, _, _, text in docs])
-    db.executemany("INSERT INTO docs VALUES (?,?,?,?)", docs)
+    db.executemany("INSERT INTO fts(rowid, lettering, gist, body) VALUES (?,?,?,?)",
+                   [(d[0], " ".join(stems(d[4]["lettering"])), " ".join(stems(d[4]["gist"])),
+                     " ".join(stems(d[3]))) for d in docs])
+    db.executemany("INSERT INTO docs VALUES (?,?,?,?)", [d[:4] for d in docs])
     db.commit()
 
 
-def load_text_vectors() -> dict:
-    """Existing text vectors keyed by (post id, document hash)."""
-    if not (VEC.exists() and VEC_IDS.exists()):
+def load_vectors(vec: Path, ids_file: Path) -> dict:
+    """Existing vectors keyed by (post id, text hash)."""
+    if not (vec.exists() and ids_file.exists()):
         return {}
-    meta = json.loads(VEC_IDS.read_text())
-    matrix = np.load(VEC)
+    meta = json.loads(ids_file.read_text())
+    matrix = np.load(vec)
     return {(i, h): matrix[k] for k, (i, h) in enumerate(zip(meta["ids"], meta["hashes"]))}
 
 
-def write_text_vectors(ids: list, hashes: list, matrix: np.ndarray) -> None:
+def write_vectors(vec: Path, ids_file: Path, ids: list, hashes: list, matrix: np.ndarray) -> None:
     """Publish ids first, then the matrix: the bot reloads when the matrix changes."""
-    tmp_ids = VEC_IDS.with_suffix(".tmp")
+    tmp_ids = ids_file.with_suffix(".tmp")
     tmp_ids.write_text(json.dumps({"ids": ids, "hashes": hashes}))
-    tmp_ids.replace(VEC_IDS)
-    tmp_vec = VEC.with_suffix(".tmp")
+    tmp_ids.replace(ids_file)
+    tmp_vec = vec.with_suffix(".tmp")
     with open(tmp_vec, "wb") as fh:
         np.save(fh, matrix)
-    tmp_vec.replace(VEC)
+    tmp_vec.replace(vec)
 
 
-def update_text_vectors(docs: list) -> None:
-    """Embed only new or changed documents and rewrite the vector files."""
-    old = load_text_vectors()
-    hashes = [hash_text(d[3]) for d in docs]
-    todo = [k for k, d in enumerate(docs) if (d[0], hashes[k]) not in old]
-    log.info("Vectors: %d new or changed of %d", len(todo), len(docs))
+def update_vectors(items: list, vec: Path, ids_file: Path, label: str) -> None:
+    """Embed only new or changed (id, text) items and rewrite one vector set."""
+    old = load_vectors(vec, ids_file)
+    hashes = [hash_text(text) for _, text in items]
+    todo = [k for k, (pid, _) in enumerate(items) if (pid, hashes[k]) not in old]
+    log.info("Vectors (%s): %d new or changed of %d", label, len(todo), len(items))
     new = {}
     if todo:
         started = time.time()
-        new = dict(zip(todo, embed([docs[k][3][:DOC_EMBED_CHARS] for k in todo])))
+        new = dict(zip(todo, embed([items[k][1][:DOC_EMBED_CHARS] for k in todo])))
         log.info("  embedded in %.0f s", time.time() - started)
-    rows = [new[k] if k in new else old[(d[0], hashes[k])] for k, d in enumerate(docs)]
+    rows = [new[k] if k in new else old[(pid, hashes[k])] for k, (pid, _) in enumerate(items)]
     matrix = np.stack(rows).astype(np.float32) if rows else np.zeros((0, 1), np.float32)
-    write_text_vectors([d[0] for d in docs], hashes, matrix)
+    write_vectors(vec, ids_file, [pid for pid, _ in items], hashes, matrix)
+
+
+def update_text_vectors(docs: list) -> None:
+    """Full-document vectors plus one set per FIELD_VECTORS entry (non-empty texts only)."""
+    update_vectors([(d[0], d[3]) for d in docs], VEC, VEC_IDS, "full")
+    for name, (_, stem) in FIELD_VECTORS.items():
+        items = [(d[0], d[4][name]) for d in docs if d[4][name]]
+        update_vectors(items, *vector_paths(stem), name)
 
 
 def build() -> int:
@@ -391,12 +432,14 @@ def mtime(path):
         return None
 
 
-def rrf(ranked_lists: list) -> dict:
-    """Reciprocal rank fusion of several ranked id lists."""
+def rrf(ranked_lists: list, weights: dict = None) -> dict:
+    """Weighted reciprocal rank fusion of [(name, ranked ids)] or plain ranked id lists."""
     score = {}
-    for ranked in ranked_lists:
+    for item in ranked_lists:
+        name, ranked = item if isinstance(item, tuple) else (None, item)
+        weight = (weights or {}).get(name, 1.0)
         for rank, pid in enumerate(ranked):
-            score[pid] = score.get(pid, 0) + 1 / (RRF_K + rank + 1)
+            score[pid] = score.get(pid, 0) + weight / (RRF_K + rank + 1)
     return score
 
 
@@ -424,6 +467,7 @@ class Index:
         self.stamp = None
         self.ids = []
         self.mat = None
+        self.fields = {}
         self.group = {}
         self.meme_lettering = {}
         self.image_stamp = None
@@ -457,6 +501,14 @@ class Index:
         self.stamp = stamp
 
     def load_text_vectors(self):
+        self.fields = {}
+        for name, (_, stem) in FIELD_VECTORS.items():
+            vec, ids_file = vector_paths(stem)
+            if vec.exists() and ids_file.exists():
+                matrix = np.load(vec)
+                ids = json.loads(ids_file.read_text())["ids"]
+                if matrix.shape[0] == len(ids) and len(ids):
+                    self.fields[name] = (ids, matrix)
         if VEC.exists() and VEC_IDS.exists():
             self.mat = np.load(VEC)
             self.ids = json.loads(VEC_IDS.read_text())["ids"]
@@ -504,7 +556,8 @@ class Index:
         db = self.db()
         try:
             return [r[0] for r in db.execute(
-                "SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY bm25(fts) LIMIT ?", (query, POOL))]
+                "SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY bm25(fts, ?, ?, ?) LIMIT ?",
+                (query, *FTS_WEIGHTS, POOL))]
         finally:
             db.close()
 
@@ -512,14 +565,18 @@ class Index:
         text = QUERY_PREFIX + query
         vector = cached_query_vector(config.EMBED_MODEL, text, lambda: embed(
             [text], timeout=QUERY_TIMEOUT, attempts=1)[0])
-        return [self.ids[k] for k in np.argsort(-(self.mat @ vector))[:POOL]]
+        # One query vector ranks the full documents and every field vector set.
+        ranked = [("full", [self.ids[k] for k in np.argsort(-(self.mat @ vector))[:POOL]])]
+        for name, (ids, matrix) in self.fields.items():
+            ranked.append((name, [ids[k] for k in np.argsort(-(matrix @ vector))[:POOL]]))
+        return ranked
 
     def dense_images(self, query):
         vector = cached_query_vector("visual:" + config.VISUAL_MODEL, query, lambda: visual_query(query))
-        return [self.image_ids[k] for k in np.argsort(-(self.image_mat @ vector))[:POOL]]
+        return [("image", [self.image_ids[k] for k in np.argsort(-(self.image_mat @ vector))[:POOL]])]
 
     def semantic(self, query) -> list:
-        """Ranked lists from the embedding providers that answered within the deadline."""
+        """[(ranker name, ranked ids)] from the providers that answered within the deadline."""
         functions = []
         if self.mat is not None and len(self.ids) and config.EMBED_MODEL:
             functions.append(self.dense_text)
@@ -542,7 +599,7 @@ class Index:
                             function.__name__, time.time() - started)
                 continue
             try:
-                ranked_lists.append(future.result())
+                ranked_lists.extend(future.result())
             except Exception as error:
                 log.warning("Query embedding unavailable: %s", type(error).__name__)
         for future in pending:
@@ -564,7 +621,7 @@ class Index:
         """
         self.reload()
         toks = stems(query)
-        score = rrf([self.lexical(toks)] + self.semantic(query))
+        score = rrf([("lexical", self.lexical(toks))] + self.semantic(query), WEIGHTS)
         boost_lettering(score, toks, self.meme_lettering)
         return self.visible(sorted(score, key=lambda p: -score[p]), group)
 

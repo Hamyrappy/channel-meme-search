@@ -156,13 +156,22 @@ class VectorSearchTest(unittest.TestCase):
         self.assertEqual(matrix.shape, (6, 2))
         self.assertEqual(self.calls[0]["model"], "fake/embed")
 
+    def test_field_vector_sets_hold_only_posts_with_that_field(self):
+        index = search.Index()
+        for name, (ids, matrix) in index.fields.items():
+            self.assertEqual(matrix.shape[0], len(ids))
+        if "lettering" in index.fields:
+            self.assertLessEqual(len(index.fields["lettering"][0]), 6)
+
     def test_rebuild_embeds_only_changed_documents(self):
         before = len(self.calls)
         search.build()
         self.assertEqual(len(self.calls), before)
 
     def test_semantic_match_without_shared_words(self):
-        found = [p for p, _ in search.Index().search("puppy")]
+        # Full-document ranking only: the 2-d fake space cannot separate field vectors.
+        with mock.patch.dict(search.WEIGHTS, {"lettering": 0, "gist": 0}):
+            found = [p for p, _ in search.Index().search("puppy")]
         self.assertEqual(set(found[:2]), {5, 6})
         self.assertNotIn(4, found)
 

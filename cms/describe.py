@@ -32,7 +32,9 @@ STOP_STATUSES = (401, 402, 403, 429)      # key, credit or rate problems stop th
 PROMPT = """You are indexing {about} so its owner can later find any post by a search query in {language}. Return one JSON object describing the supplied image or frames of a single video.
 
 Fields:
-- "ru": 1–3 {language} sentences saying concretely what is shown: who/what, setting, action, composition. If you are confident, name the franchise, character, artist, meme template, game or film. No filler like "the image shows".
+- "gist": one short {language} sentence with the point: for a meme, what the joke or reaction is and its format; for anything else, what it is about. This is what a person remembers a week later.
+- "subjects": JSON array of 1–5 short {language} names of the main subjects (characters, objects, people), most important first. Not the background.
+- "ru": 1–3 {language} sentences saying concretely what is shown. Start with the main subject and the joke or action; mention setting and background last and briefly; skip textures and minor details that nobody would search for. If you are confident, name the franchise, character, artist, meme template, game or film. No filler like "the image shows".
 - "text": every piece of legible text in the image, verbatim, original language, reading order, lines joined with " / ". "" if none. For screenshots of chats or posts transcribe the full text.
 - "type": one of photo, painting, illustration, anime, 3d, pixelart, meme, screenshot, comic, poster, diagram, map, other.
 - "content_role": one of meme, artwork, information. Use meme for a joke, reaction image or recognizable meme template even if drawn as art. Use artwork when the visual composition itself is the subject, including a screenshot of artwork. Use information for a chat, document, diagram or primarily informational screenshot. Text length alone does not determine the role.
@@ -40,6 +42,8 @@ Fields:
 - "mood": short {language} phrase.
 - "colors": JSON array of 2–4 dominant colours in {language}.
 - "tags": JSON array of 10–15 search keywords a person might type, {tag_languages}, including synonyms and broader terms.
+
+Common meme formats to name when you recognise them: political compass (two axes, four or nine quadrants or cards), alignment chart, tier list, iceberg, starter pack, expanding brain, Drake approval, distracted boyfriend, two buttons, demotivator, "nobody: / me:", wojak or pepe variants, before/after, comparison grid, fake infographic or advice list, screenshot of a chat or post. A grid of characters with captions about their views is usually a political compass or alignment chart.
 
 For artwork, make the description useful for finding its subjects, composition, visual motifs, technique and style. For memes, describe the setup and joke or reaction, and name a recognized template or reference only when confident. Include those details in "ru" and "tags" so they are searchable. Keep "text" a verbatim transcription and avoid inventing an explanation of an uncertain joke.
 
@@ -164,6 +168,11 @@ def validate_description(response: dict) -> dict:
         value = description.get(key)
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise ValueError("Invalid description field: " + key)
+    if not isinstance(description.get("gist", ""), str):
+        raise ValueError("Invalid description field: gist")
+    subjects = description.get("subjects", [])
+    if not isinstance(subjects, list) or not all(isinstance(v, str) for v in subjects):
+        raise ValueError("Invalid description field: subjects")
     return description
 
 
